@@ -1,0 +1,89 @@
+name: CI Build, Test & Auto-Merge
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+    branches:
+      - main
+      - master
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Restore Godot project
+        run: dotnet restore billiards.csproj
+
+      - name: Build Godot project (Release)
+        run: dotnet build billiards.csproj --configuration Release --no-restore
+
+      - name: Run physics & architecture unit tests
+        run: dotnet test tests/Billiards.Tests/Billiards.Tests.csproj --configuration Release --verbosity normal
+
+  auto-merge:
+    name: Auto-Merge to Default Branch
+    needs: build-and-test
+    if: ${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Create or find PR and auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          PR_NUMBER="$(gh pr list \
+            --repo "$REPO" \
+            --head "$HEAD_BRANCH" \
+            --base "$DEFAULT_BRANCH" \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')"
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No open PR found for $HEAD_BRANCH -> $DEFAULT_BRANCH; creating one..."
+            gh pr create \
+              --repo "$REPO" \
+              --base "$DEFAULT_BRANCH" \
+              --head "$HEAD_BRANCH" \
+              --title "Auto-merge: $HEAD_BRANCH" \
+              --body "Automatically merged after passing CI build and unit tests."
+
+            PR_NUMBER="$(gh pr list \
+              --repo "$REPO" \
+              --head "$HEAD_BRANCH" \
+              --base "$DEFAULT_BRANCH" \
+              --state open \
+              --json number \
+              --jq '.[0].number // empty')"
+          fi
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "Failed to resolve PR number for $HEAD_BRANCH -> $DEFAULT_BRANCH." >&2
+            exit 1
+          fi
+
+          echo "Merging PR #$PR_NUMBER ($HEAD_BRANCH -> $DEFAULT_BRANCH)..."
+          gh pr merge "$PR_NUMBER" --repo "$REPO" --merge --delete-branch \
+            || gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --merge --delete-branch

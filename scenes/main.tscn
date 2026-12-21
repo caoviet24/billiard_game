@@ -1,0 +1,231 @@
+[gd_scene load_steps=16 format=3 uid="uid://miene1l7areh"]
+
+[ext_resource type="Script" uid="uid://cud41qwrw7xkf" path="res://src/Game/TableManager.cs" id="1_jyhfs"]
+[ext_resource type="Script" uid="uid://0iu6vfs5khd0" path="res://src/Game/CueController.cs" id="2_tbgi4"]
+[ext_resource type="Script" uid="uid://i7vfcsf1acl2" path="res://src/UI/PowerBar.cs" id="3_tefeu"]
+[ext_resource type="Script" uid="uid://dtu6af4ikhfac" path="res://src/UI/SpinPad.cs" id="4_o6xl0"]
+[ext_resource type="Script" path="res://src/UI/ElevationControl.cs" id="5_elev_ctrl"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cloth"]
+albedo_color = Color(0.08, 0.42, 0.22, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="BoxMesh_cloth"]
+material = SubResource("StandardMaterial3D_cloth")
+size = Vector3(2.54, 0.04, 1.27)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rail"]
+albedo_color = Color(0.28, 0.16, 0.09, 1)
+roughness = 0.55
+
+[sub_resource type="BoxMesh" id="BoxMesh_rail_long"]
+material = SubResource("StandardMaterial3D_rail")
+size = Vector3(2.74, 0.08, 0.1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_rail_short"]
+material = SubResource("StandardMaterial3D_rail")
+size = Vector3(0.1, 0.08, 1.27)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pocket"]
+albedo_color = Color(0.04, 0.04, 0.05, 1)
+roughness = 0.95
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_pocket_corner"]
+material = SubResource("StandardMaterial3D_pocket")
+top_radius = 0.057
+bottom_radius = 0.057
+height = 0.002
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_pocket_side"]
+material = SubResource("StandardMaterial3D_pocket")
+top_radius = 0.0635
+bottom_radius = 0.0635
+height = 0.002
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cue"]
+albedo_color = Color(0.82, 0.67, 0.45, 1)
+roughness = 0.4
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_cue"]
+material = SubResource("StandardMaterial3D_cue")
+top_radius = 0.006
+bottom_radius = 0.015
+height = 1.45
+
+[node name="Main" type="Node3D"]
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.258819, 0.965926, 0, -0.965926, 0.258819, 0, 3, 0)
+shadow_enabled = true
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.65362, 0.756823, 0, -0.756823, 0.65362, 0, 2.2, 1.9)
+current = true
+fov = 50.0
+
+[node name="Table" type="Node3D" parent="."]
+script = ExtResource("1_jyhfs")
+
+[node name="TableVisuals" type="Node3D" parent="Table"]
+
+[node name="Cloth" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.02, 0)
+mesh = SubResource("BoxMesh_cloth")
+
+[node name="RailNorth" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.685)
+mesh = SubResource("BoxMesh_rail_long")
+
+[node name="RailSouth" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.685)
+mesh = SubResource("BoxMesh_rail_long")
+
+[node name="RailWest" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.32, 0, 0)
+mesh = SubResource("BoxMesh_rail_short")
+
+[node name="RailEast" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.32, 0, 0)
+mesh = SubResource("BoxMesh_rail_short")
+
+[node name="PocketCornerNW" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.27, 0.001, -0.635)
+mesh = SubResource("CylinderMesh_pocket_corner")
+
+[node name="PocketCornerNE" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.27, 0.001, -0.635)
+mesh = SubResource("CylinderMesh_pocket_corner")
+
+[node name="PocketCornerSW" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.27, 0.001, 0.635)
+mesh = SubResource("CylinderMesh_pocket_corner")
+
+[node name="PocketCornerSE" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.27, 0.001, 0.635)
+mesh = SubResource("CylinderMesh_pocket_corner")
+
+[node name="PocketSideN" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.001, -0.635)
+mesh = SubResource("CylinderMesh_pocket_side")
+
+[node name="PocketSideS" type="MeshInstance3D" parent="Table/TableVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.001, 0.635)
+mesh = SubResource("CylinderMesh_pocket_side")
+
+[node name="CueController" type="Node3D" parent="." node_paths=PackedStringArray("TableManager", "CueStickVisual")]
+script = ExtResource("2_tbgi4")
+TableManager = NodePath("../Table")
+CueStickVisual = NodePath("CueStickVisual")
+
+[node name="CueStickVisual" type="Node3D" parent="CueController"]
+
+[node name="CueMesh" type="MeshInstance3D" parent="CueController/CueStickVisual"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0.725)
+mesh = SubResource("CylinderMesh_cue")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Root" type="Control" parent="HUD"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="SpinPad" type="Control" parent="HUD/Root" node_paths=PackedStringArray("CueController")]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -184.0
+offset_top = -184.0
+offset_right = -24.0
+offset_bottom = -24.0
+grow_horizontal = 0
+grow_vertical = 0
+script = ExtResource("4_o6xl0")
+CueController = NodePath("../../../CueController")
+
+[node name="PowerBar" type="Control" parent="HUD/Root" node_paths=PackedStringArray("CueController")]
+layout_mode = 1
+anchors_preset = 4
+anchor_top = 0.5
+anchor_bottom = 0.5
+offset_left = 24.0
+offset_top = -160.0
+offset_right = 88.0
+offset_bottom = 160.0
+grow_vertical = 2
+script = ExtResource("3_tefeu")
+CueController = NodePath("../../../CueController")
+
+[node name="ElevationControl" type="Control" parent="HUD/Root" node_paths=PackedStringArray("CueController")]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -88.0
+offset_top = 24.0
+offset_right = -24.0
+offset_bottom = 264.0
+grow_horizontal = 0
+script = ExtResource("5_elev_ctrl")
+CueController = NodePath("../../../CueController")
+
+[node name="TopMenu" type="HBoxContainer" parent="HUD/Root"]
+layout_mode = 1
+offset_left = 24.0
+offset_top = 20.0
+offset_right = 340.0
+offset_bottom = 60.0
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="ResetRackButton" type="Button" parent="HUD/Root/TopMenu"]
+layout_mode = 2
+focus_mode = 0
+text = "Xếp lại bi"
+
+[node name="ResetAngleButton" type="Button" parent="HUD/Root/TopMenu"]
+layout_mode = 2
+focus_mode = 0
+text = "Góc 0°"
+
+[node name="ResetSpinButton" type="Button" parent="HUD/Root/TopMenu"]
+layout_mode = 2
+focus_mode = 0
+text = "Tâm bi"
+
+[node name="PlacementBanner" type="HBoxContainer" parent="HUD/Root"]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -220.0
+offset_top = 72.0
+offset_right = 220.0
+offset_bottom = 112.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="PlacementLabel" type="Label" parent="HUD/Root/PlacementBanner"]
+layout_mode = 2
+text = "Chết cái! Kéo bi trắng tới vị trí muốn đặt"
+
+[node name="ConfirmPlaceButton" type="Button" parent="HUD/Root/PlacementBanner"]
+layout_mode = 2
+focus_mode = 0
+text = "Xác nhận đặt bi"
+
+[connection signal="CueBallPlacementChanged" from="Table" to="HUD/Root/PlacementBanner" method="set_visible"]
+[connection signal="pressed" from="HUD/Root/TopMenu/ResetRackButton" to="Table" method="ResetRack"]
+[connection signal="pressed" from="HUD/Root/TopMenu/ResetAngleButton" to="HUD/Root/ElevationControl" method="ResetElevation"]
+[connection signal="pressed" from="HUD/Root/TopMenu/ResetSpinButton" to="HUD/Root/SpinPad" method="ResetSpin"]
+[connection signal="pressed" from="HUD/Root/PlacementBanner/ConfirmPlaceButton" to="Table" method="ConfirmCueBallPlacement"]
