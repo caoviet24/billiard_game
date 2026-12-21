@@ -47,6 +47,18 @@ namespace Billiards.UI
         [Export]
         public float TipIndicatorRadius { get; set; } = 7.0f;
 
+        [Export]
+        public float HeaderHeight { get; set; } = 24.0f;
+
+        [Export]
+        public int CardCornerRadius { get; set; } = 12;
+
+        [Export]
+        public Color CardColor { get; set; } = new Color(0.08f, 0.10f, 0.14f, 0.82f);
+
+        [Export]
+        public Color TextColor { get; set; } = new Color(0.95f, 0.96f, 0.98f, 1.0f);
+
         /// <summary>
         /// Normalized tip offset in the cue-ball disk (Length &lt;= MaxNormalizedRadius).
         /// X: +right English, Y: +Follow/topspin.
@@ -61,6 +73,7 @@ namespace Billiards.UI
         [Signal]
         public delegate void SpinChangedEventHandler(Vector2 normalizedOffset);
 
+        private readonly StyleBoxFlat _cardStyle = new StyleBoxFlat();
         private bool _isMouseDragging;
         private int _activeTouchIndex = -1;
         private ulong _lastTapTimeMs;
@@ -68,6 +81,7 @@ namespace Billiards.UI
         public override void _Ready()
         {
             MouseFilter = MouseFilterEnum.Stop;
+            _cardStyle.AntiAliasing = true;
             SyncToCueController();
             QueueRedraw();
         }
@@ -126,40 +140,106 @@ namespace Billiards.UI
 
         public override void _Draw()
         {
+            Vector2 size = Size;
+            if (size.X <= 1f || size.Y <= 1f)
+            {
+                return;
+            }
+
+            // 1. Dark semi-transparent rounded card backdrop
+            int cardRadius = Mathf.Max(4, CardCornerRadius);
+            _cardStyle.BgColor = CardColor;
+            _cardStyle.BorderColor = new Color(0.82f, 0.86f, 0.92f, 0.28f);
+            _cardStyle.SetCornerRadiusAll(cardRadius);
+            _cardStyle.SetBorderWidthAll(1);
+            DrawStyleBox(_cardStyle, new Rect2(Vector2.Zero, size));
+
+            // 2. Header label ("XOÁY BI")
+            Font? font = ThemeDB.FallbackFont;
+            if (font != null)
+            {
+                const int headerFontSize = 11;
+                float headerBaselineY = Mathf.Max(headerFontSize + 3f, HeaderHeight - 5f);
+                DrawString(
+                    font,
+                    new Vector2(0f, headerBaselineY),
+                    "XOÁY BI",
+                    HorizontalAlignment.Center,
+                    size.X,
+                    headerFontSize,
+                    TextColor);
+            }
+
             if (!TryGetGeometry(out Vector2 center, out float ballRadius, out float safeRadius))
             {
                 return;
             }
 
-            // Cue ball body
+            // 3. Soft drop shadow beneath cue ball
+            DrawCircle(center + new Vector2(0f, 3f), ballRadius, new Color(0f, 0f, 0f, 0.35f));
+
+            // 4. Glossy ivory cue ball body
             DrawCircle(center, ballRadius, BallColor);
 
-            // Crosshair axes (horizontal & vertical)
-            DrawLine(
-                new Vector2(center.X - ballRadius, center.Y),
-                new Vector2(center.X + ballRadius, center.Y),
-                CrosshairColor,
-                1.0f,
-                true);
-            DrawLine(
-                new Vector2(center.X, center.Y - ballRadius),
-                new Vector2(center.X, center.Y + ballRadius),
-                CrosshairColor,
-                1.0f,
+            // Subtle lower-right shading crescent for 3D spherical feel
+            DrawArc(
+                center,
+                ballRadius - 2.5f,
+                Mathf.DegToRad(15f),
+                Mathf.DegToRad(125f),
+                32,
+                new Color(0.70f, 0.68f, 0.62f, 0.35f),
+                4.0f,
                 true);
 
-            // Inner safe-zone circle (miscue boundary)
+            // Subtle specular highlight crescent at upper-left
+            Vector2 highlightCenter = center + new Vector2(-ballRadius * 0.30f, -ballRadius * 0.32f);
+            DrawCircle(highlightCenter, ballRadius * 0.26f, new Color(1f, 1f, 1f, 0.38f));
+            DrawCircle(
+                center + new Vector2(-ballRadius * 0.36f, -ballRadius * 0.38f),
+                ballRadius * 0.11f,
+                new Color(1f, 1f, 1f, 0.65f));
+
+            // 5. Crisp crosshair axes (horizontal & vertical)
+            DrawLine(
+                new Vector2(center.X - ballRadius + 4f, center.Y),
+                new Vector2(center.X + ballRadius - 4f, center.Y),
+                CrosshairColor,
+                1.1f,
+                true);
+            DrawLine(
+                new Vector2(center.X, center.Y - ballRadius + 4f),
+                new Vector2(center.X, center.Y + ballRadius - 4f),
+                CrosshairColor,
+                1.1f,
+                true);
+
+            // 6. Inner safe-zone circle (miscue boundary)
             float effectiveSafeRadius = safeRadius * GetClampedMaxNormalizedRadius();
-            DrawArc(center, effectiveSafeRadius, 0f, Mathf.Tau, 48, SafeZoneColor, 1.5f, true);
+            DrawArc(center, effectiveSafeRadius, 0f, Mathf.Tau, 48, SafeZoneColor, 1.6f, true);
 
-            // Outer ball rim
+            // 7. Subtle directional markers (+, -, L, R) inside the ball rim
+            if (font != null && ballRadius >= 36f)
+            {
+                const int markerSize = 9;
+                Color markerColor = new Color(0.28f, 0.32f, 0.38f, 0.72f);
+                float labelOffset = ballRadius * 0.78f;
+
+                DrawString(font, new Vector2(center.X - 6f, center.Y - labelOffset + 4f), "+", HorizontalAlignment.Center, 12f, markerSize, markerColor);
+                DrawString(font, new Vector2(center.X - 6f, center.Y + labelOffset + 3f), "-", HorizontalAlignment.Center, 12f, markerSize, markerColor);
+                DrawString(font, new Vector2(center.X - labelOffset - 5f, center.Y + 3f), "L", HorizontalAlignment.Center, 12f, markerSize, markerColor);
+                DrawString(font, new Vector2(center.X + labelOffset - 7f, center.Y + 3f), "R", HorizontalAlignment.Center, 12f, markerSize, markerColor);
+            }
+
+            // 8. Outer ball rim
             DrawArc(center, ballRadius, 0f, Mathf.Tau, 64, OutlineColor, 2.0f, true);
 
-            // Tip contact indicator (invert Y back to screen space where +Y is down)
+            // 9. Bright red tip contact indicator with crisp white outline ring
             Vector2 tipPos = center + new Vector2(NormalizedOffset.X * safeRadius, -NormalizedOffset.Y * safeRadius);
-            float indicatorRadius = MathF.Max(2.0f, TipIndicatorRadius);
+            float indicatorRadius = MathF.Max(2.5f, TipIndicatorRadius);
             DrawCircle(tipPos, indicatorRadius, TipIndicatorColor);
-            DrawArc(tipPos, indicatorRadius, 0f, Mathf.Tau, 24, OutlineColor, 1.25f, true);
+            DrawArc(tipPos, indicatorRadius, 0f, Mathf.Tau, 24, Colors.White, 2.0f, true);
+            DrawArc(tipPos, indicatorRadius + 1.2f, 0f, Mathf.Tau, 24, new Color(0.08f, 0.10f, 0.14f, 0.75f), 1.0f, true);
         }
 
         private void HandleScreenTouch(InputEventScreenTouch screenTouch)
@@ -269,15 +349,20 @@ namespace Billiards.UI
 
         private bool TryGetGeometry(out Vector2 center, out float ballRadius, out float safeRadius)
         {
-            center = Size * 0.5f;
             float pad = MathF.Max(0f, Padding);
-            ballRadius = (MathF.Min(Size.X, Size.Y) * 0.5f) - pad;
+            float topOffset = MathF.Max(pad, HeaderHeight);
+            float availWidth = Size.X - (pad * 2f);
+            float availHeight = Size.Y - topOffset - pad;
+
+            ballRadius = MathF.Min(availWidth, availHeight) * 0.5f;
             if (ballRadius <= MinValidRadius)
             {
+                center = Size * 0.5f;
                 safeRadius = 0f;
                 return false;
             }
 
+            center = new Vector2(Size.X * 0.5f, topOffset + (availHeight * 0.5f));
             safeRadius = ballRadius * GetSafeZoneFraction();
             return safeRadius > MinValidRadius;
         }

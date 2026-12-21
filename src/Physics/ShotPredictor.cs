@@ -21,6 +21,9 @@ namespace Billiards.Physics
         private readonly PhysicsSolver _solver = new PhysicsSolver();
         private BallState[] _scratchBalls;
         private Vector3[] _points;
+        private Vector3[] _objectBallPoints;
+
+        private const float ObjectBallHitSpeedSqThreshold = 0.0004f; // (0.02 m/s)^2
 
         private float _sampleInterval;
         private int _maxPoints;
@@ -56,6 +59,26 @@ namespace Billiards.Physics
         public bool LastCallWasCacheHit { get; private set; }
 
         /// <summary>
+        /// Index of the first non-cue ball struck during the predicted shot, or -1 if no object ball was hit.
+        /// </summary>
+        public int FirstHitBallIndex { get; private set; } = -1;
+
+        /// <summary>
+        /// Cue ball position at the sample where the first object ball impact was detected.
+        /// </summary>
+        public Vector3 ImpactPoint { get; private set; }
+
+        /// <summary>
+        /// Number of valid trajectory points recorded for the first struck object ball.
+        /// </summary>
+        public int ObjectBallPointCount { get; private set; }
+
+        /// <summary>
+        /// Read-only view of the first struck object ball's predicted trajectory points.
+        /// </summary>
+        public ReadOnlySpan<Vector3> ObjectBallPoints => _objectBallPoints.AsSpan(0, ObjectBallPointCount);
+
+        /// <summary>
         /// Time interval (seconds) between sampled trajectory points. Changing this invalidates the cache.
         /// </summary>
         public float SampleInterval
@@ -87,6 +110,10 @@ namespace Billiards.Physics
                     if (_points.Length < clamped)
                     {
                         _points = new Vector3[clamped];
+                    }
+                    if (_objectBallPoints.Length < clamped)
+                    {
+                        _objectBallPoints = new Vector3[clamped];
                     }
                     Invalidate();
                 }
@@ -153,6 +180,7 @@ namespace Billiards.Physics
             int capacity = initialBallCapacity < 1 ? 1 : initialBallCapacity;
             _scratchBalls = new BallState[capacity];
             _points = new Vector3[_maxPoints];
+            _objectBallPoints = new Vector3[_maxPoints];
         }
 
         /// <summary>
@@ -181,6 +209,9 @@ namespace Billiards.Physics
             if (ballCount == 0 || cueBallIndex < 0 || cueBallIndex >= ballCount)
             {
                 PointCount = 0;
+                FirstHitBallIndex = -1;
+                ImpactPoint = Vector3.Zero;
+                ObjectBallPointCount = 0;
                 LastCallWasCacheHit = false;
                 _hasCache = false;
                 return ReadOnlySpan<Vector3>.Empty;
@@ -195,6 +226,9 @@ namespace Billiards.Physics
             }
 
             LastCallWasCacheHit = false;
+            FirstHitBallIndex = -1;
+            ImpactPoint = Vector3.Zero;
+            ObjectBallPointCount = 0;
 
             // Ensure scratch buffer has enough capacity without reallocating for smaller counts
             if (_scratchBalls.Length < ballCount)
@@ -241,8 +275,14 @@ namespace Billiards.Physics
             }
 
             float elapsed = 0f;
-            while (elapsed < _maxSimulationTime && PointCount < _maxPoints)
+            bool cueStopped = false;
+            while (elapsed < _maxSimulationTime)
             {
+                if (PointCount >= _maxPoints && (FirstHitBallIndex < 0 || ObjectBallPointCount >= _maxPoints))
+                {
+                    break;
+                }
+
                 float stepDt = _maxSimulationTime - elapsed;
                 if (stepDt > _sampleInterval)
                 {
@@ -253,19 +293,64 @@ namespace Billiards.Physics
                 elapsed += stepDt;
 
                 ref readonly BallState cueCurrent = ref _scratchBalls[cueBallIndex];
-                _points[PointCount] = cueCurrent.Position;
-                PointCount++;
+                if (!cueStopped && PointCount < _maxPoints)
+                {
+                    _points[PointCount] = cueCurrent.Position;
+                    PointCount++;
+                }
 
-                if (cueCurrent.IsPocketed ||
-                    !_solver.IsSimulationActive ||
-                    cueCurrent.MotionState == BallMotionState.Standing)
+                if (cueCurrent.IsPocketed || cueCurrent.MotionState == BallMotionState.Standing)
+                {
+                    cueStopped = true;
+                }
+
+                // Detect first object ball struck and record its trajectory
+                if (FirstHitBallIndex == -1)
+                {
+                    int hitIdx = FindFirstHitObjectBall(ballCount, cueBallIndex);
+                    if (hitIdx >= 0)
+                    {
+                        FirstHitBallIndex = hitIdx;
+                        ImpactPoint = cueCurrent.Position;
+                        if (ObjectBallPointCount < _maxPoints)
+                        {
+                            _objectBallPoints[ObjectBallPointCount] = _scratchBalls[hitIdx].Position;
+                            ObjectBallPointCount++;
+                        }
+                    }
+                }
+                else
+                {
+                    ref readonly BallState objCurrent = ref _scratchBalls[FirstHitBallIndex];
+                    if (!objCurrent.IsPocketed && ObjectBallPointCount < _maxPoints)
+                    {
+                        _objectBallPoints[ObjectBallPointCount] = objCurrent.Position;
+                        ObjectBallPointCount++;
+                    }
+                }
+
+                if (!_solver.IsSimulationActive)
                 {
                     break;
                 }
 
-                if (_stopOnObjectBallImpact && HasAnyObjectBallMoved(ballCount, cueBallIndex))
+                if (_stopOnObjectBallImpact && (FirstHitBallIndex >= 0 || HasAnyObjectBallMoved(ballCount, cueBallIndex)))
                 {
                     break;
+                }
+
+                if (cueStopped)
+                {
+                    if (FirstHitBallIndex < 0)
+                    {
+                        break;
+                    }
+
+                    ref readonly BallState objCurrent = ref _scratchBalls[FirstHitBallIndex];
+                    if (objCurrent.IsPocketed || objCurrent.MotionState == BallMotionState.Standing)
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -306,6 +391,31 @@ namespace Billiards.Physics
 
             Vector3 posDelta = cueStart.Position - _lastCueBallPosition;
             return posDelta.LengthSquared() <= (eps * eps);
+        }
+
+        private int FindFirstHitObjectBall(int ballCount, int cueBallIndex)
+        {
+            for (int j = 0; j < ballCount; j++)
+            {
+                if (j == cueBallIndex)
+                {
+                    continue;
+                }
+
+                ref readonly BallState b = ref _scratchBalls[j];
+                if (b.IsPocketed)
+                {
+                    continue;
+                }
+
+                float vxzSq = (b.Velocity.X * b.Velocity.X) + (b.Velocity.Z * b.Velocity.Z);
+                if (vxzSq > ObjectBallHitSpeedSqThreshold)
+                {
+                    return j;
+                }
+            }
+
+            return -1;
         }
 
         private bool HasAnyObjectBallMoved(int ballCount, int cueBallIndex)
