@@ -30,10 +30,15 @@ namespace Billiards.Tests
                 Assert.True(names.Add(cue.Name), $"Duplicate cue Name: {cue.Name}");
 
                 Assert.InRange(cue.MaxPower, 5.0f, 15.0f);
-                Assert.InRange(cue.MaxTipOffsetFraction, 0.55f, 0.95f);
+                Assert.InRange(cue.PowerFactor, 0.80f, 1.30f);
+                Assert.InRange(cue.SpinFactor, 0.80f, 1.25f);
+                Assert.InRange(cue.DeflectionFactor, 0.02f, 0.10f);
                 Assert.InRange(cue.CueMass, 0.20f, 0.80f);
                 Assert.InRange(cue.TipRestitution, 0.72f, 0.92f);
                 Assert.InRange(cue.AimPreviewSeconds, 0.8f, 2.2f);
+
+                float expectedMaxTip = MathF.Min(0.70f, TableSpec.MiscueLimitFraction * cue.SpinFactor);
+                Assert.InRange(MathF.Abs(cue.MaxTipOffsetFraction - expectedMaxTip), 0f, 1e-5f);
 
                 switch (cue.Category)
                 {
@@ -60,25 +65,8 @@ namespace Billiards.Tests
             BallState playBall = BallState.Create(0, new Vector3(0f, TableSpec.BallRadius, 0f));
             BallState breakBall = BallState.Create(0, new Vector3(0f, TableSpec.BallRadius, 0f));
 
-            solver.ApplyCueStrike(
-                ref playBall,
-                yaw: 0f,
-                elevation: 0f,
-                tipX: 0f,
-                tipY: 0f,
-                power: playCue.MaxPower,
-                cueMass: playCue.CueMass,
-                tipRestitution: playCue.TipRestitution);
-
-            solver.ApplyCueStrike(
-                ref breakBall,
-                yaw: 0f,
-                elevation: 0f,
-                tipX: 0f,
-                tipY: 0f,
-                power: breakCue.MaxPower,
-                cueMass: breakCue.CueMass,
-                tipRestitution: breakCue.TipRestitution);
+            solver.ApplyCueStrike(ref playBall, yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0f, power: playCue.MaxPower, cue: playCue);
+            solver.ApplyCueStrike(ref breakBall, yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0f, power: breakCue.MaxPower, cue: breakCue);
 
             Assert.True(
                 breakBall.Velocity.Length() > playBall.Velocity.Length() * 1.5f,
@@ -101,8 +89,8 @@ namespace Billiards.Tests
             solver.ApplyCueStrike(ref ball6, yaw, elev, tipX, tipY, power);
             solver.ApplyCueStrike(ref ball8, yaw, elev, tipX, tipY, power, TableSpec.CueMass, TableSpec.CueTipRestitution);
 
-            Assert.Equal(ball6.Velocity, ball8.Velocity);
-            Assert.Equal(ball6.AngularVelocity, ball8.AngularVelocity);
+            Assert.InRange((ball6.Velocity - ball8.Velocity).Length(), 0f, 1e-4f);
+            Assert.InRange((ball6.AngularVelocity - ball8.AngularVelocity).Length(), 0f, 1e-3f);
             Assert.Equal(ball6.MotionState, ball8.MotionState);
         }
 

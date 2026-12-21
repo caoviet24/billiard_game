@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Billiards.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c786a8a17b978d9c2692f0805a404b746d9ede60")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+cf33a24ecd01deaa5fd69be0e59114083c8328e4")]
 [assembly: System.Reflection.AssemblyProductAttribute("Billiards.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Billiards.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

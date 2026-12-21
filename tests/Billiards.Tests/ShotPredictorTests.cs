@@ -103,9 +103,9 @@ namespace Billiards.Tests
                 balls,
                 yaw: 0f,
                 elevation: elevation,
-                tipX: 0.75f * TableSpec.BallRadius,
+                tipX: 0.45f * TableSpec.BallRadius,
                 tipY: 0f,
-                power: 3.0f);
+                power: 3.5f);
 
             float maxAbsZ = 0f;
             for (int i = 0; i < points.Length; i++)
@@ -187,6 +187,10 @@ namespace Billiards.Tests
             Assert.True(predictor.LastCallWasCacheHit);
             Assert.Equal(1, predictor.FirstHitBallIndex);
             Assert.Equal(savedObjPoints, predictor.ObjectBallPoints.ToArray());
+
+            // Switching CueSpec invalidates cache
+            predictor.Predict(balls, yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0f, power: 1.5f, cue: CueCatalog.GetById(6));
+            Assert.False(predictor.LastCallWasCacheHit);
         }
     }
 }

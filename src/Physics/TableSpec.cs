@@ -42,19 +42,35 @@ namespace Billiards.Physics
 
         // Collision restitution & contact friction constants
         public const float BallRestitution = 0.93f;
-        public const float RailRestitution = 0.75f;
-        public const float TableRestitution = 0.55f;
+        public const float RailRestitution = 0.78f;
+        public const float TableRestitution = 0.50f;
         public const float BallBallFriction = 0.05f;
         public const float RailFriction = 0.20f;
+        public const float RailSpinFactor = 0.30f;
+        public const float RailSpinRetention = 0.60f;
 
-        // Cue properties & solver stepping/threshold constants
+        // Cue properties, miscue / elevation / jump / masse limits & solver thresholds
         public const float CueMass = 0.54f;
         public const float CueTipRestitution = 0.75f;
-        public const float FixedTimeStep = 0.0005f;
+        public const float MiscueLimitFraction = 0.55f;
+        public const float MiscuePowerRetention = 0.30f;
+        public const float MaxElevationDegrees = 80f;
+        public const float MaxElevationRadians = MaxElevationDegrees * (System.MathF.PI / 180f);
+        public const float JumpMinElevationDegrees = 25f;
+        public const float JumpMaxElevationDegrees = 65f;
+        public const float JumpMinElevationRadians = JumpMinElevationDegrees * (System.MathF.PI / 180f);
+        public const float JumpMaxElevationRadians = JumpMaxElevationDegrees * (System.MathF.PI / 180f);
+        public const float JumpMinPower = 2.0f;
+        public const float JumpMinTipYFraction = -0.10f;
+        public const float MasseMinElevationDegrees = 45f;
+        public const float MasseMinElevationRadians = MasseMinElevationDegrees * (System.MathF.PI / 180f);
+        public const float MasseMinTipXFraction = 0.20f;
+        public const float VerticalBounceStopThreshold = 0.20f;
 
+        public const float FixedTimeStep = 0.0005f;
         public const float LinearStopThreshold = 0.005f;
         public const float AngularStopThreshold = 0.05f;
-        public const float SlipThreshold = 0.005f;
+        public const float SlipThreshold = 0.01f;
 
         public readonly struct Pocket
         {

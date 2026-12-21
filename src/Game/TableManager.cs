@@ -86,6 +86,8 @@ namespace Billiards.Game
 
         public bool IsSimulationActive => _solver.IsSimulationActive;
 
+        public bool LastStrikeWasMiscue => _solver.LastStrikeWasMiscue;
+
         public bool IsPlacingCueBall { get; private set; }
 
         public bool CanShoot => !_solver.IsSimulationActive && !_balls[0].IsPocketed && !IsPlacingCueBall;
@@ -238,6 +240,23 @@ namespace Billiards.Game
             }
 
             _solver.ApplyCueStrike(ref _balls[0], yaw, elevation, tipX, tipY, power, cueMass, tipRestitution);
+            _wasSimulationActive = _solver.IsSimulationActive;
+            EmitSignal(SignalName.ShotStarted);
+            return true;
+        }
+
+        /// <summary>
+        /// Applies a cue strike using full <see cref="CueSpec"/> parameters (PowerFactor, SpinFactor, DeflectionFactor)
+        /// when the table is idle and the cue ball is not pocketed.
+        /// </summary>
+        public bool StrikeCueBall(float yaw, float elevation, float tipX, float tipY, float power, CueSpec cue)
+        {
+            if (!CanShoot || float.IsNaN(power) || float.IsInfinity(power) || power <= 0f)
+            {
+                return false;
+            }
+
+            _solver.ApplyCueStrike(ref _balls[0], yaw, elevation, tipX, tipY, power, cue);
             _wasSimulationActive = _solver.IsSimulationActive;
             EmitSignal(SignalName.ShotStarted);
             return true;

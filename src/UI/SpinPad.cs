@@ -14,7 +14,7 @@ namespace Billiards.UI
     /// </summary>
     public partial class SpinPad : Control
     {
-        private const float DefaultTipOffsetFraction = 0.85f;
+        private const float DefaultTipOffsetFraction = 0.55f;
         private const float MinValidRadius = 0.001f;
 
         [Export]
@@ -66,7 +66,7 @@ namespace Billiards.UI
         public Vector2 NormalizedOffset { get; private set; }
 
         /// <summary>
-        /// Equivalent physical tip offset in meters based on CueController.MaxTipOffsetFraction (or default 0.85).
+        /// Equivalent physical tip offset in meters based on CueController.MaxTipOffsetFraction (default 0.55 miscue limit).
         /// </summary>
         public Vector2 TipOffsetMeters => NormalizedOffset * (GetSafeZoneFraction() * TableSpec.BallRadius);
 
@@ -82,8 +82,21 @@ namespace Billiards.UI
         {
             MouseFilter = MouseFilterEnum.Stop;
             _cardStyle.AntiAliasing = true;
+            if (CueController != null)
+            {
+                CueController.CueSpecChanged += OnCueSpecChanged;
+            }
+
             SyncToCueController();
             QueueRedraw();
+        }
+
+        public override void _ExitTree()
+        {
+            if (CueController != null)
+            {
+                CueController.CueSpecChanged -= OnCueSpecChanged;
+            }
         }
 
         public void SetSpinNormalized(Vector2 offset)
@@ -214,9 +227,10 @@ namespace Billiards.UI
                 1.1f,
                 true);
 
-            // 6. Inner safe-zone circle (miscue boundary)
+            // 6. Inner safe-zone circle (0.55R * k_s miscue boundary)
             float effectiveSafeRadius = safeRadius * GetClampedMaxNormalizedRadius();
-            DrawArc(center, effectiveSafeRadius, 0f, Mathf.Tau, 48, SafeZoneColor, 1.6f, true);
+            DrawCircle(center, effectiveSafeRadius, new Color(SafeZoneColor.R, SafeZoneColor.G, SafeZoneColor.B, 0.10f));
+            DrawArc(center, effectiveSafeRadius, 0f, Mathf.Tau, 48, SafeZoneColor, 2.0f, true);
 
             // 7. Subtle directional markers (+, -, L, R) inside the ball rim
             if (font != null && ballRadius >= 36f)
@@ -394,6 +408,11 @@ namespace Billiards.UI
         private void SyncToCueController()
         {
             CueController?.SetTipOffsetNormalized(NormalizedOffset);
+        }
+
+        private void OnCueSpecChanged(int _)
+        {
+            QueueRedraw();
         }
     }
 }

@@ -21,7 +21,7 @@ namespace Billiards.Game
             Fast = 2
         }
 
-        private const float HardMaxElevationDegrees = 85f;
+        private const float HardMaxElevationDegrees = TableSpec.MaxElevationDegrees;
 
         [Export]
         public TableManager? TableManager { get; set; }
@@ -45,7 +45,7 @@ namespace Billiards.Game
         public float MinElevationDegrees { get; set; } = 0f;
 
         [Export]
-        public float MaxElevationDegrees { get; set; } = 85f;
+        public float MaxElevationDegrees { get; set; } = TableSpec.MaxElevationDegrees;
 
         [Export]
         public float MaxStrokePower { get; set; } = 6.5f;
@@ -54,7 +54,7 @@ namespace Billiards.Game
         public float MaxPullbackDistance { get; set; } = 0.35f;
 
         [Export]
-        public float MaxTipOffsetFraction { get; set; } = 0.85f;
+        public float MaxTipOffsetFraction { get; set; } = TableSpec.MiscueLimitFraction;
 
         [Export]
         public float KeyboardChargeRate { get; set; } = 0.8f;
@@ -297,8 +297,7 @@ namespace Billiards.Game
                 tipOffset.X,
                 tipOffset.Y,
                 power,
-                CurrentCue.CueMass,
-                CurrentCue.TipRestitution);
+                CurrentCue);
             if (struck)
             {
                 EmitSignal(SignalName.ShotFired, yaw, elevation, tipOffset, power);

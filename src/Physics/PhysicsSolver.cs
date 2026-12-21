@@ -25,26 +25,33 @@ namespace Billiards.Physics
         public const float FixedDt = TableSpec.FixedTimeStep;
 
         private const float MaxFrameDt = 0.1f;
-        private const float MaxElevationRadians = 85f * (MathF.PI / 180f);
-        private const float MaxTipOffset = 0.95f * TableSpec.BallRadius;
+        private const float MaxElevationRadians = TableSpec.MaxElevationRadians;
         private const float MinCueMass = 0.05f;
         private const float MinTipRestitution = 0.1f;
         private const float MaxTipRestitution = 0.99f;
-        private const float JumpVelocityThreshold = 0.05f;
-        private const float BounceStopThreshold = 0.05f;
+        private const float JumpVelocityThreshold = 0.01f;
+        private const float BounceStopThreshold = TableSpec.VerticalBounceStopThreshold;
         private const float AirborneHeightEpsilon = 1e-4f;
         private const float PocketCaptureMaxY = TableSpec.BallRadius + TableSpec.CushionHeight;
+        private const float MiscueMaxYawErrorRadians = 12f * (MathF.PI / 180f);
 
         private const float InvBallMass = 1f / TableSpec.BallMass;
         private const float InvBallInertia = 1f / TableSpec.BallInertia;
+        private const float DefaultCueVelocityRatio = (1f + TableSpec.CueTipRestitution) / ((1f / TableSpec.CueMass) + InvBallMass);
         private const float SpinDecelRate = 2.5f * TableSpec.SpinFriction * TableSpec.Gravity / TableSpec.BallRadius;
 
         private float _accumulator;
+        private uint _rngState = 0x6D2B79F5u;
 
         /// <summary>
         /// True while at least one non-pocketed ball has active linear or angular motion.
         /// </summary>
         public bool IsSimulationActive { get; private set; }
+
+        /// <summary>
+        /// True if the most recent <see cref="ApplyCueStrike"/> call exceeded the cue's miscue tip radius limit.
+        /// </summary>
+        public bool LastStrikeWasMiscue { get; private set; }
 
         /// <summary>
         /// Resets the internal fixed-timestep accumulator.
@@ -55,34 +62,17 @@ namespace Billiards.Physics
         }
 
         /// <summary>
-        /// Applies a rigid-body cue strike impulse to the cue ball using default <see cref="TableSpec.CueMass"/>
-        /// and <see cref="TableSpec.CueTipRestitution"/>.
-        /// Handles center hit, Follow (topspin), Draw (backspin), English (sidespin),
-        /// Masse (elevated off-center spin curve), and Jump Shots (slate rebound into Airborne).
+        /// Applies a cue strike to the cue ball using <see cref="CueCatalog.Default"/>.
         /// </summary>
-        /// <param name="cueBall">Cue ball state to modify in-place.</param>
-        /// <param name="yaw">Aim direction in radians in the XZ plane: forward = (cos(yaw), 0, sin(yaw)).</param>
-        /// <param name="elevation">Cue elevation angle in radians above horizontal, clamped to [0, 85 deg].</param>
-        /// <param name="tipX">Horizontal tip offset in meters (+right English, -left English).</param>
-        /// <param name="tipY">Vertical tip offset in meters (+topspin/Follow, -backspin/Draw).</param>
-        /// <param name="power">Cue stick velocity (stroke speed) in m/s, clamped &gt;= 0.</param>
         public void ApplyCueStrike(ref BallState cueBall, float yaw, float elevation, float tipX, float tipY, float power)
         {
-            ApplyCueStrike(ref cueBall, yaw, elevation, tipX, tipY, power, TableSpec.CueMass, TableSpec.CueTipRestitution);
+            ApplyCueStrike(ref cueBall, yaw, elevation, tipX, tipY, power, CueCatalog.Default, allowRandomMiscue: true);
         }
 
         /// <summary>
-        /// Applies a rigid-body cue strike impulse to the cue ball with explicit cue mass and tip restitution.
-        /// Zero heap allocations.
+        /// Applies a cue strike using explicit cue mass and tip restitution (mapped into an equivalent <see cref="CueSpec"/>).
+        /// Preserved for backward compatibility; zero heap allocations.
         /// </summary>
-        /// <param name="cueBall">Cue ball state to modify in-place.</param>
-        /// <param name="yaw">Aim direction in radians in the XZ plane: forward = (cos(yaw), 0, sin(yaw)).</param>
-        /// <param name="elevation">Cue elevation angle in radians above horizontal, clamped to [0, 85 deg].</param>
-        /// <param name="tipX">Horizontal tip offset in meters (+right English, -left English).</param>
-        /// <param name="tipY">Vertical tip offset in meters (+topspin/Follow, -backspin/Draw).</param>
-        /// <param name="power">Cue stick velocity (stroke speed) in m/s, clamped &gt;= 0.</param>
-        /// <param name="cueMass">Cue stick mass in kg, clamped &gt;= 0.05 kg.</param>
-        /// <param name="tipRestitution">Cue tip coefficient of restitution, clamped to [0.1, 0.99].</param>
         public void ApplyCueStrike(
             ref BallState cueBall,
             float yaw,
@@ -93,16 +83,6 @@ namespace Billiards.Physics
             float cueMass,
             float tipRestitution)
         {
-            if (cueBall.IsPocketed || float.IsNaN(power) || float.IsInfinity(power) || power <= 0f)
-            {
-                return;
-            }
-
-            if (float.IsNaN(yaw) || float.IsInfinity(yaw)) yaw = 0f;
-            if (float.IsNaN(elevation) || float.IsInfinity(elevation)) elevation = 0f;
-            if (float.IsNaN(tipX) || float.IsInfinity(tipX)) tipX = 0f;
-            if (float.IsNaN(tipY) || float.IsInfinity(tipY)) tipY = 0f;
-
             if (float.IsNaN(cueMass) || float.IsInfinity(cueMass))
             {
                 cueMass = TableSpec.CueMass;
@@ -125,82 +105,152 @@ namespace Billiards.Physics
                 tipRestitution = MaxTipRestitution;
             }
 
-            // Clamp elevation to [0, 85 deg]
+            float velocityRatio = (1f + tipRestitution) / ((1f / cueMass) + InvBallMass);
+            float powerFactor = velocityRatio / DefaultCueVelocityRatio;
+            CueSpec def = CueCatalog.Default;
+            CueSpec mapped = new CueSpec(
+                def.Id,
+                def.Name,
+                def.Category,
+                def.MaxPower,
+                cueMass,
+                tipRestitution,
+                def.AimPreviewSeconds,
+                powerFactor,
+                def.SpinFactor,
+                def.DeflectionFactor,
+                def.Description);
+
+            ApplyCueStrike(ref cueBall, yaw, elevation, tipX, tipY, power, mapped, allowRandomMiscue: true);
+        }
+
+        /// <summary>
+        /// Applies a standardized cue strike using <see cref="CueSpec"/> stats (PowerFactor, SpinFactor, DeflectionFactor).
+        /// Handles miscue limit, squirt deflection, balanced follow/draw spin, Massé curve, and sin(2θ) Jump Shot.
+        /// Zero heap allocations.
+        /// </summary>
+        public void ApplyCueStrike(
+            ref BallState cueBall,
+            float yaw,
+            float elevation,
+            float tipX,
+            float tipY,
+            float power,
+            CueSpec cue,
+            bool allowRandomMiscue = true)
+        {
+            LastStrikeWasMiscue = false;
+
+            if (cueBall.IsPocketed || float.IsNaN(power) || float.IsInfinity(power) || power <= 0f)
+            {
+                return;
+            }
+
+            if (float.IsNaN(yaw) || float.IsInfinity(yaw)) yaw = 0f;
+            if (float.IsNaN(elevation) || float.IsInfinity(elevation)) elevation = 0f;
+            if (float.IsNaN(tipX) || float.IsInfinity(tipX)) tipX = 0f;
+            if (float.IsNaN(tipY) || float.IsInfinity(tipY)) tipY = 0f;
+
+            // Clamp elevation strictly to [0, 80 deg] (avoids unphysical 90 deg vertical jump)
             if (elevation < 0f) elevation = 0f;
             else if (elevation > MaxElevationRadians) elevation = MaxElevationRadians;
 
-            // Clamp tip offset radially to < 0.95 * R to stay safely within the ball contact sphere
-            float tipDistSq = tipX * tipX + tipY * tipY;
-            float maxOffsetSq = MaxTipOffset * MaxTipOffset;
-            if (tipDistSq > maxOffsetSq)
+            float kp = cue.PowerFactor > 0.1f ? cue.PowerFactor : 1.0f;
+            float ks = cue.SpinFactor > 0.1f ? cue.SpinFactor : 1.0f;
+            float kd = cue.DeflectionFactor >= 0f ? cue.DeflectionFactor : 0.05f;
+
+            const float r = TableSpec.BallRadius;
+            const float invR = 1f / r;
+            const float invR2 = 1f / (r * r);
+
+            // 1. Miscue check: tipRadius > 0.55 * R * k_s -> 70% power loss + yaw error + clamp tip offset
+            float miscueLimit = TableSpec.MiscueLimitFraction * r * ks;
+            float maxPhysicalLimit = 0.95f * r;
+            if (miscueLimit > maxPhysicalLimit)
             {
-                float scale = MaxTipOffset / MathF.Sqrt(tipDistSq);
-                tipX *= scale;
-                tipY *= scale;
-                tipDistSq = maxOffsetSq;
+                miscueLimit = maxPhysicalLimit;
             }
 
-            // Build orthonormal cue frame (Right-Handed, Y-Up):
-            // F_h   = (cos(yaw), 0, sin(yaw))
-            // Right = F_h x UnitY = (-sin(yaw), 0, cos(yaw))
-            // D     = cos(elev) * F_h - sin(elev) * UnitY   (cue stroke direction, pointing downward when elevated)
-            // Up    = Right x D = sin(elev) * F_h + cos(elev) * UnitY
-            float cosYaw = MathF.Cos(yaw);
-            float sinYaw = MathF.Sin(yaw);
-            float cosElev = MathF.Cos(elevation);
-            float sinElev = MathF.Sin(elevation);
+            float tipRadius = MathF.Sqrt((tipX * tipX) + (tipY * tipY));
+            float effectivePower = power;
+            float miscueYawError = 0f;
 
-            Vector3 right = new Vector3(-sinYaw, 0f, cosYaw);
-            Vector3 cueDir = new Vector3(cosElev * cosYaw, -sinElev, cosElev * sinYaw);
-            Vector3 cueUp = new Vector3(sinElev * cosYaw, cosElev, sinElev * sinYaw);
-
-            // Rigid-body cue-ball impulse magnitude along cueDir:
-            // J = (1 + e_tip) * v_cue / (1/M + 1/m + (a^2 + b^2) / I)
-            float invCueMass = 1f / cueMass;
-            float denom = invCueMass + InvBallMass + (tipDistSq * InvBallInertia);
-            float impulseMag = ((1f + tipRestitution) * power) / denom;
-
-            // Linear velocity: v = (J / m) * D
-            Vector3 linearVel = cueDir * (impulseMag * InvBallMass);
-
-            // Angular velocity: omega = I^-1 * (r_contact x (J * D))
-            // Since r_contact = tipX * Right + tipY * Up - c * D,
-            // r_contact x D = tipX * (Right x D) + tipY * (Up x D) = tipX * Up - tipY * Right.
-            Vector3 rCrossD = (cueUp * tipX) - (right * tipY);
-            Vector3 angularVel = rCrossD * (impulseMag * InvBallInertia);
-
-            // Ensure ball rests at least at slate surface
-            if (cueBall.Position.Y < TableSpec.BallRadius)
+            if (tipRadius > miscueLimit)
             {
-                cueBall.Position.Y = TableSpec.BallRadius;
-            }
+                LastStrikeWasMiscue = true;
+                effectivePower *= TableSpec.MiscuePowerRetention;
 
-            // Downward velocity component rebounds off the rigid slate (Jump Shot mechanism)
-            if (linearVel.Y < 0f && cueBall.Position.Y <= TableSpec.BallRadius + AirborneHeightEpsilon)
-            {
-                float reboundVy = -TableSpec.TableRestitution * linearVel.Y;
-                if (reboundVy >= JumpVelocityThreshold)
+                if (allowRandomMiscue)
                 {
-                    linearVel.Y = reboundVy;
-                    cueBall.Velocity = linearVel;
-                    cueBall.AngularVelocity = angularVel;
-                    cueBall.MotionState = BallMotionState.Airborne;
-                    IsSimulationActive = true;
-                    return;
+                    miscueYawError = NextSignedUnitFloat() * MiscueMaxYawErrorRadians;
                 }
 
-                linearVel.Y = 0f;
+                float scale = miscueLimit / tipRadius;
+                tipX *= scale;
+                tipY *= scale;
             }
 
+            // 2. Squirt / Deflection: deltaYaw = -k_d * (a / R)
+            float deltaYaw = -kd * (tipX * invR);
+            float effYaw = yaw + deltaYaw + miscueYawError;
+
+            float cosYaw = MathF.Cos(effYaw);
+            float sinYaw = MathF.Sin(effYaw);
+            Vector3 forward = new Vector3(cosYaw, 0f, sinYaw);
+            Vector3 right = new Vector3(-sinYaw, 0f, cosYaw);
+
+            // 3. Initial horizontal speed: v0 = power * k_p * cos(elevation)
+            float v0 = effectivePower * kp * MathF.Cos(elevation);
+            Vector3 linearVel = new Vector3(forward.X * v0, 0f, forward.Z * v0);
+
+            // 4. Initial spin:
+            //    omega_roll = 2.5 * (b / R^2) * v0 * k_s  along (-right) so omega x (0, -R, 0) = -omega_roll * R * forward
+            //    omega_side = -2.5 * (a / R^2) * v0 * k_s along UnitY
+            float omegaRoll = 2.5f * (tipY * invR2) * v0 * ks;
+            float omegaSide = -2.5f * (tipX * invR2) * v0 * ks;
+
+            Vector3 angularVel = new Vector3(
+                -right.X * omegaRoll,
+                omegaSide,
+                -right.Z * omegaRoll);
+
+            // 5. Massé spin component when elevation >= 45 deg and |a| >= 0.20 * R
+            if (elevation >= TableSpec.MasseMinElevationRadians &&
+                MathF.Abs(tipX) >= TableSpec.MasseMinTipXFraction * r)
+            {
+                float omegaMasse = omegaSide * MathF.Sin(elevation);
+                angularVel.X += forward.X * omegaMasse;
+                angularVel.Z += forward.Z * omegaMasse;
+            }
+
+            // 6. Jump Shot: sin(2*theta) profile, strictly gated to [25 deg, 65 deg], power >= JumpMinPower, b >= -0.10 * R
+            float vy = 0f;
+            if (elevation >= TableSpec.JumpMinElevationRadians &&
+                elevation <= TableSpec.JumpMaxElevationRadians &&
+                effectivePower >= TableSpec.JumpMinPower &&
+                tipY >= TableSpec.JumpMinTipYFraction * r)
+            {
+                float offCenterFactor = 1f - (0.5f * MathF.Abs(tipX) * invR);
+                if (offCenterFactor < 0f) offCenterFactor = 0f;
+                vy = effectivePower * kp * TableSpec.TableRestitution * MathF.Sin(2f * elevation) * offCenterFactor;
+            }
+
+            if (cueBall.Position.Y < r)
+            {
+                cueBall.Position.Y = r;
+            }
+
+            linearVel.Y = vy;
             cueBall.Velocity = linearVel;
             cueBall.AngularVelocity = angularVel;
 
-            if (cueBall.Position.Y > TableSpec.BallRadius + AirborneHeightEpsilon || cueBall.Velocity.Y > JumpVelocityThreshold)
+            if (vy > JumpVelocityThreshold || cueBall.Position.Y > r + AirborneHeightEpsilon)
             {
                 cueBall.MotionState = BallMotionState.Airborne;
             }
             else
             {
+                cueBall.Velocity.Y = 0f;
                 ClassifyGroundedState(ref cueBall);
             }
 
@@ -208,6 +258,17 @@ namespace Billiards.Physics
             {
                 IsSimulationActive = true;
             }
+        }
+
+        private float NextSignedUnitFloat()
+        {
+            uint x = _rngState;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            _rngState = x;
+            // Map to [-1, 1] without allocation
+            return ((x & 0x00FFFFFFu) * (2f / 16777215f)) - 1f;
         }
 
         /// <summary>
@@ -819,48 +880,25 @@ namespace Billiards.Physics
 
             const float r = TableSpec.BallRadius;
 
-            // Normal impulse (rail is infinitely massive)
-            float jn = -TableSpec.BallMass * (1f + TableSpec.RailRestitution) * vn;
-            Vector3 normalImpulse = inwardNormal * jn;
+            // Reflect normal velocity by -RailRestitution
+            float vnNew = -TableSpec.RailRestitution * vn;
 
             // Horizontal tangent along the rail: t_h = UnitY x inwardNormal
             Vector3 tangentHoriz = Vector3.Cross(Vector3.UnitY, inwardNormal);
+            float vt = Vector3.Dot(ball.Velocity, tangentHoriz);
 
-            // Contact point on ball equator facing the rail: r_c = -R * inwardNormal
-            Vector3 rContact = -inwardNormal * r;
+            // Section 4D rail spin formula: v_t' = v_t + c_spin * omega_side * R
+            float omegaSide = ball.AngularVelocity.Y;
+            float vtNew = vt + (TableSpec.RailSpinFactor * omegaSide * r);
 
-            // Surface velocity at rail contact point along the horizontal tangent (includes English omega_y)
-            Vector3 contactVel = ball.Velocity + Vector3.Cross(ball.AngularVelocity, rContact);
-            float vt = Vector3.Dot(contactVel, tangentHoriz);
+            // Reconstruct velocity (preserve Y for airborne balls, never launch grounded balls upward)
+            float vy = ball.Velocity.Y;
+            ball.Velocity = (inwardNormal * vnNew) + (tangentHoriz * vtNew) + new Vector3(0f, vy, 0f);
 
-            Vector3 tangentialImpulse = Vector3.Zero;
-            if (MathF.Abs(vt) > 1e-6f)
-            {
-                // Effective inverse mass along horizontal tangent for single sphere against fixed rail is 7 / (2m)
-                float jtStop = (2f / 7f) * TableSpec.BallMass * MathF.Abs(vt);
-                float jtMax = TableSpec.RailFriction * jn;
-                float jt = MathF.Min(jtStop, jtMax);
-                tangentialImpulse = tangentHoriz * (vt > 0f ? -jt : jt);
-            }
+            // Retain 60% of vertical sidespin on rail contact
+            ball.AngularVelocity.Y = omegaSide * TableSpec.RailSpinRetention;
 
-            // Apply linear impulse (strictly horizontal; never launches ball upward on normal rail hits)
-            ball.Velocity += (normalImpulse + tangentialImpulse) * InvBallMass;
-
-            // Apply angular impulse:
-            // 1. Horizontal tangential friction couples English (omega_y) with rebound angle
-            // 2. Cushion nose height offset above ball center couples normal impulse into roll spin (omega_x/z)
-            Vector3 torqueImpulse = Vector3.Cross(rContact, tangentialImpulse);
-
-            float cushionHeightOffset = TableSpec.CushionHeight - ball.Position.Y;
-            if (cushionHeightOffset > -r && cushionHeightOffset < r)
-            {
-                Vector3 verticalOffset = new Vector3(0f, cushionHeightOffset, 0f);
-                torqueImpulse += Vector3.Cross(verticalOffset, normalImpulse);
-            }
-
-            ball.AngularVelocity += torqueImpulse * InvBallInertia;
-
-            // Transition grounded ball to Sliding (rail impact breaks pure roll)
+            // Transition grounded ball to Sliding/Rolling
             if (ball.MotionState != BallMotionState.Airborne)
             {
                 ClassifyGroundedState(ref ball);

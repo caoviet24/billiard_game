@@ -42,6 +42,10 @@ namespace Billiards.Physics
         private int _lastBallCount;
         private Vector3 _lastCueBallPosition;
         private bool _lastCueBallPocketed;
+        private int _lastCueId = -1;
+        private float _lastCuePowerFactor;
+        private float _lastCueSpinFactor;
+        private float _lastCueDeflectionFactor;
 
         /// <summary>
         /// Number of valid trajectory points currently stored in <see cref="CachedPoints"/>.
@@ -192,8 +196,7 @@ namespace Billiards.Physics
         }
 
         /// <summary>
-        /// Predicts the cue ball's future 3D trajectory without mutating <paramref name="currentBalls"/>.
-        /// Returns cached points immediately if all shot inputs and cue ball state are unchanged within <see cref="CacheEpsilon"/>.
+        /// Predicts the cue ball's future 3D trajectory using <see cref="CueCatalog.Default"/> without mutating <paramref name="currentBalls"/>.
         /// </summary>
         public ReadOnlySpan<Vector3> Predict(
             ReadOnlySpan<BallState> currentBalls,
@@ -202,6 +205,25 @@ namespace Billiards.Physics
             float tipX,
             float tipY,
             float power,
+            int cueBallIndex = 0,
+            bool forceRecompute = false)
+        {
+            return Predict(currentBalls, yaw, elevation, tipX, tipY, power, CueCatalog.Default, cueBallIndex, forceRecompute);
+        }
+
+        /// <summary>
+        /// Predicts the cue ball's future 3D trajectory for a specific <see cref="CueSpec"/> without mutating <paramref name="currentBalls"/>.
+        /// Uses <c>allowRandomMiscue: false</c> so the preview line stays deterministic and steady.
+        /// Returns cached points immediately if all shot inputs, cue stats, and cue ball state are unchanged within <see cref="CacheEpsilon"/>.
+        /// </summary>
+        public ReadOnlySpan<Vector3> Predict(
+            ReadOnlySpan<BallState> currentBalls,
+            float yaw,
+            float elevation,
+            float tipX,
+            float tipY,
+            float power,
+            CueSpec cue,
             int cueBallIndex = 0,
             bool forceRecompute = false)
         {
@@ -219,7 +241,7 @@ namespace Billiards.Physics
 
             BallState cueStart = currentBalls[cueBallIndex];
 
-            if (!forceRecompute && IsCacheHit(ballCount, cueStart, yaw, elevation, tipX, tipY, power, cueBallIndex))
+            if (!forceRecompute && IsCacheHit(ballCount, cueStart, yaw, elevation, tipX, tipY, power, cue, cueBallIndex))
             {
                 LastCallWasCacheHit = true;
                 return _points.AsSpan(0, PointCount);
@@ -256,6 +278,10 @@ namespace Billiards.Physics
             _lastBallCount = ballCount;
             _lastCueBallPosition = cueStart.Position;
             _lastCueBallPocketed = cueStart.IsPocketed;
+            _lastCueId = cue.Id;
+            _lastCuePowerFactor = cue.PowerFactor;
+            _lastCueSpinFactor = cue.SpinFactor;
+            _lastCueDeflectionFactor = cue.DeflectionFactor;
 
             // Always record starting cue ball position
             _points[0] = cueStart.Position;
@@ -267,7 +293,7 @@ namespace Billiards.Physics
             }
 
             _solver.ResetAccumulator();
-            _solver.ApplyCueStrike(ref _scratchBalls[cueBallIndex], yaw, elevation, tipX, tipY, power);
+            _solver.ApplyCueStrike(ref _scratchBalls[cueBallIndex], yaw, elevation, tipX, tipY, power, cue, allowRandomMiscue: false);
 
             if (!_solver.IsSimulationActive)
             {
@@ -365,6 +391,7 @@ namespace Billiards.Physics
             float tipX,
             float tipY,
             float power,
+            in CueSpec cue,
             int cueBallIndex)
         {
             if (!_hasCache)
@@ -374,7 +401,8 @@ namespace Billiards.Physics
 
             if (ballCount != _lastBallCount ||
                 cueBallIndex != _lastCueBallIndex ||
-                cueStart.IsPocketed != _lastCueBallPocketed)
+                cueStart.IsPocketed != _lastCueBallPocketed ||
+                cue.Id != _lastCueId)
             {
                 return false;
             }
@@ -384,7 +412,10 @@ namespace Billiards.Physics
                 MathF.Abs(elevation - _lastElevation) > eps ||
                 MathF.Abs(tipX - _lastTipX) > eps ||
                 MathF.Abs(tipY - _lastTipY) > eps ||
-                MathF.Abs(power - _lastPower) > eps)
+                MathF.Abs(power - _lastPower) > eps ||
+                MathF.Abs(cue.PowerFactor - _lastCuePowerFactor) > eps ||
+                MathF.Abs(cue.SpinFactor - _lastCueSpinFactor) > eps ||
+                MathF.Abs(cue.DeflectionFactor - _lastCueDeflectionFactor) > eps)
             {
                 return false;
             }

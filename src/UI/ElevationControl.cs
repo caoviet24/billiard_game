@@ -5,14 +5,14 @@ using Billiards.Game;
 namespace Billiards.UI
 {
     /// <summary>
-    /// Mobile-friendly vertical slider Control for adjusting cue elevation angle (0°–85°)
-    /// for Jump Shots and Masse shots. Supports touch and mouse input with two-way sync
-    /// to <see cref="CueController"/> without leaking gestures to <see cref="CueController._UnhandledInput"/>.
+    /// Mobile-friendly vertical slider Control for adjusting cue elevation angle (0°–80°)
+    /// for Jump Shots (25°–65°, peak at 45°) and Massé shots (45°–80°). Supports touch and mouse input
+    /// with two-way sync to <see cref="CueController"/> without leaking gestures to <see cref="CueController._UnhandledInput"/>.
     /// </summary>
     public partial class ElevationControl : Control
     {
-        private const float HardMaxElevationDegrees = 85f;
-        private static readonly float[] ReferenceTicks = { 0f, 30f, 60f, 85f };
+        private const float HardMaxElevationDegrees = 80f;
+        private static readonly float[] ReferenceTicks = { 0f, 25f, 45f, 65f, 80f };
 
         [Export]
         public CueController? CueController { get; set; }
@@ -21,7 +21,7 @@ namespace Billiards.UI
         public float MinDegrees { get; set; } = 0f;
 
         [Export]
-        public float MaxDegrees { get; set; } = 85f;
+        public float MaxDegrees { get; set; } = 80f;
 
         [Export]
         public float DoubleTapResetWindow { get; set; } = 0.3f;
@@ -216,7 +216,7 @@ namespace Billiards.UI
                 DrawStyleBox(_fillStyle, new Rect2(innerLeft, fillTop, innerWidth, fillHeight));
             }
 
-            // 4. Reference tick marks at 0°, 30°, 60°, 85°
+            // 4. Reference tick marks at 0°, 25°, 45° (Jump peak), 65°, 80°
             for (int i = 0; i < ReferenceTicks.Length; i++)
             {
                 float tickDeg = ReferenceTicks[i];
@@ -227,12 +227,18 @@ namespace Billiards.UI
 
                 float frac = Mathf.Clamp((tickDeg - minDeg) / range, 0f, 1f);
                 float tickY = innerTop + (innerHeight * (1f - frac));
-                float inset = (i == 0 || i == ReferenceTicks.Length - 1) ? innerWidth * 0.14f : innerWidth * 0.22f;
+                bool isJumpPeak = Mathf.IsEqualApprox(tickDeg, 45f);
+                float inset = (i == 0 || i == ReferenceTicks.Length - 1 || isJumpPeak)
+                    ? innerWidth * 0.12f
+                    : innerWidth * 0.22f;
+                Color tickLineColor = isJumpPeak
+                    ? new Color(JumpZoneColor.R, JumpZoneColor.G, JumpZoneColor.B, 0.85f)
+                    : TickColor;
                 DrawLine(
                     new Vector2(innerLeft + inset, tickY),
                     new Vector2(innerLeft + innerWidth - inset, tickY),
-                    TickColor,
-                    1.4f,
+                    tickLineColor,
+                    isJumpPeak ? 2.0f : 1.4f,
                     true);
             }
 
@@ -406,19 +412,29 @@ namespace Billiards.UI
 
         private Color EvaluateElevationColor(float degrees)
         {
+            // 0°–25°: Normal zone (cyan)
             if (degrees <= 25f)
             {
                 return NormalZoneColor;
             }
 
-            if (degrees <= 55f)
+            // 25°–45°: Rising into optimal Jump peak (amber)
+            if (degrees <= 45f)
             {
-                float t = (degrees - 25f) / 30f;
+                float t = (degrees - 25f) / 20f;
                 return NormalZoneColor.Lerp(JumpZoneColor, t);
             }
 
-            float masseT = Mathf.Clamp((degrees - 55f) / 30f, 0f, 1f);
-            return JumpZoneColor.Lerp(MasseZoneColor, masseT);
+            // 45°–65°: Upper Jump zone transitioning toward Massé
+            if (degrees <= 65f)
+            {
+                float t = (degrees - 45f) / 20f;
+                return JumpZoneColor.Lerp(MasseZoneColor, t * 0.55f);
+            }
+
+            // 65°–80°: Pure Massé zone (coral/magenta)
+            float masseT = Mathf.Clamp((degrees - 65f) / 15f, 0f, 1f);
+            return JumpZoneColor.Lerp(MasseZoneColor, 0.55f + (masseT * 0.45f));
         }
 
         private void GetBounds(out float minDeg, out float maxDeg)

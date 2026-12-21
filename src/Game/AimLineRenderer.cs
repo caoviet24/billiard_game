@@ -134,7 +134,8 @@ namespace Billiards.Game
                 CueController.Elevation,
                 CueController.TipOffset.X,
                 CueController.TipOffset.Y,
-                previewPower);
+                previewPower,
+                CueController.CurrentCue);
 
             if (_predictor.LastCallWasCacheHit && !_wasHidden && !_forceRedraw)
             {

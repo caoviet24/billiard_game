@@ -404,8 +404,7 @@ namespace Billiards.UI
                     continue;
                 }
 
-                int spinPercent = Mathf.RoundToInt(spec.MaxTipOffsetFraction * 100f);
-                string label = $"{spec.Name}\nLực: {spec.MaxPower:0.0} | Xoáy: {spinPercent}% | Ngắm: {spec.AimPreviewSeconds:0.0}s | Nặng: {spec.CueMass:0.00}kg";
+                string label = $"{spec.Name}\nLực: x{spec.PowerFactor:0.00} | Xoáy: x{spec.SpinFactor:0.00} | Bạt: {spec.DeflectionFactor:0.00}";
 
                 Button cueBtn = CreateStyledButton(label, 0f, 52f, expand: true);
                 cueBtn.Alignment = HorizontalAlignment.Left;

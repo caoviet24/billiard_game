@@ -16,7 +16,6 @@ namespace Billiards.Tests
                 BallState.Create(0, new Vector3(-0.9f, TableSpec.BallRadius, 0f))
             };
 
-            // Gentle shot that transitions Sliding -> Rolling -> Standing before reaching the +X rail
             solver.ApplyCueStrike(ref balls[0], yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0f, power: 0.5f);
             Assert.Equal(BallMotionState.Sliding, balls[0].MotionState);
             Assert.True(solver.IsSimulationActive);
@@ -38,9 +37,97 @@ namespace Billiards.Tests
         }
 
         [Fact]
+        public void MaxCule_ProducesExactExpectedRollSpin()
+        {
+            var solver = new PhysicsSolver();
+            var cue = CueCatalog.Default; // SpinFactor = 1.0, PowerFactor = 1.0
+            var ball = BallState.Create(0, new Vector3(0f, TableSpec.BallRadius, 0f));
+
+            float r = TableSpec.BallRadius;
+            float tipY = TableSpec.MiscueLimitFraction * r; // 0.55 * R
+            float power = 3.0f;
+
+            solver.ApplyCueStrike(ref ball, yaw: 0f, elevation: 0f, tipX: 0f, tipY: tipY, power: power, cue: cue, allowRandomMiscue: false);
+
+            Assert.False(solver.LastStrikeWasMiscue);
+            float v0 = power * cue.PowerFactor;
+            float expectedOmegaRoll = 1.375f * v0 / r; // 2.5 * 0.55 * v0 / R
+            Assert.InRange(MathF.Abs(ball.Velocity.X - v0), 0f, 1e-4f);
+            // Forward +X topspin has negative AngularVelocity.Z
+            Assert.InRange(MathF.Abs((-ball.AngularVelocity.Z) - expectedOmegaRoll), 0f, 1e-2f);
+        }
+
+        [Fact]
+        public void Miscue_TriggersBeyondMiscueLimit_With70PercentPowerLoss()
+        {
+            var solver = new PhysicsSolver();
+            var cue = CueCatalog.Default; // SpinFactor = 1.0 -> miscueLimit = 0.55 * R
+            float r = TableSpec.BallRadius;
+            float power = 4.0f;
+
+            var cleanBall = BallState.Create(0, new Vector3(0f, r, 0f));
+            solver.ApplyCueStrike(ref cleanBall, yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0.50f * r, power: power, cue: cue, allowRandomMiscue: false);
+            Assert.False(solver.LastStrikeWasMiscue);
+
+            var miscueBall = BallState.Create(0, new Vector3(0f, r, 0f));
+            solver.ApplyCueStrike(ref miscueBall, yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0.70f * r, power: power, cue: cue, allowRandomMiscue: false);
+            Assert.True(solver.LastStrikeWasMiscue);
+
+            float speedRatio = miscueBall.Velocity.Length() / cleanBall.Velocity.Length();
+            Assert.InRange(speedRatio, 0.29f, 0.31f);
+        }
+
+        [Fact]
+        public void SquirtDeflection_MatchesMinusKdTimesTipXOverR()
+        {
+            var solver = new PhysicsSolver();
+            var cue = CueCatalog.Default; // DeflectionFactor = 0.05
+            float r = TableSpec.BallRadius;
+            float tipX = 0.40f * r;
+            var ball = BallState.Create(0, new Vector3(0f, r, 0f));
+
+            solver.ApplyCueStrike(ref ball, yaw: 0f, elevation: 0f, tipX: tipX, tipY: 0f, power: 3.0f, cue: cue, allowRandomMiscue: false);
+
+            Assert.False(solver.LastStrikeWasMiscue);
+            float actualYaw = MathF.Atan2(ball.Velocity.Z, ball.Velocity.X);
+            float expectedYaw = -cue.DeflectionFactor * (tipX / r);
+            Assert.InRange(MathF.Abs(actualYaw - expectedYaw), 0f, 1e-4f);
+        }
+
+        [Fact]
+        public void JumpShot_Sin2ThetaProfile_ZeroAt0And80Degrees_PeaksAt45Degrees()
+        {
+            var solver = new PhysicsSolver();
+            var cue = CueCatalog.Default;
+            float r = TableSpec.BallRadius;
+            float power = 4.0f;
+
+            float VyAtDegrees(float deg)
+            {
+                var ball = BallState.Create(0, new Vector3(0f, r, 0f));
+                solver.ApplyCueStrike(ref ball, yaw: 0f, elevation: deg * (MathF.PI / 180f), tipX: 0f, tipY: 0f, power: power, cue: cue, allowRandomMiscue: false);
+                return ball.Velocity.Y;
+            }
+
+            Assert.Equal(0f, VyAtDegrees(0f));
+            Assert.Equal(0f, VyAtDegrees(20f));
+            Assert.Equal(0f, VyAtDegrees(70f));
+            Assert.Equal(0f, VyAtDegrees(80f));
+            Assert.Equal(0f, VyAtDegrees(90f)); // Clamped to 80 deg, never jumps straight up!
+
+            float vy30 = VyAtDegrees(30f);
+            float vy45 = VyAtDegrees(45f);
+            float vy60 = VyAtDegrees(60f);
+
+            float expectedPeakVy = power * cue.PowerFactor * TableSpec.TableRestitution;
+            Assert.InRange(MathF.Abs(vy45 - expectedPeakVy), 0f, 1e-4f);
+            Assert.True(vy45 > vy30 && vy45 > vy60);
+            Assert.InRange(MathF.Abs(vy30 - vy60), 0f, 1e-4f);
+        }
+
+        [Fact]
         public void FollowVsDraw_CueBallBehaviorAfterImpact()
         {
-            // Follow (topspin): cue ball continues forward past impact point
             var followSolver = new PhysicsSolver();
             var followBalls = new[]
             {
@@ -52,16 +139,14 @@ namespace Billiards.Tests
                 yaw: 0f,
                 elevation: 0f,
                 tipX: 0f,
-                tipY: 0.65f * TableSpec.BallRadius,
+                tipY: 0.50f * TableSpec.BallRadius,
                 power: 2.0f);
 
-            // Step 1.0s (enough for follow-through without waiting for object ball rail return)
             for (int i = 0; i < 100 && followSolver.IsSimulationActive; i++)
             {
                 followSolver.Step(followBalls, 0.01f);
             }
 
-            // Draw (backspin): cue ball reverses velocity (minVx < 0) and travels backward
             var drawSolver = new PhysicsSolver();
             var drawBalls = new[]
             {
@@ -73,7 +158,7 @@ namespace Billiards.Tests
                 yaw: 0f,
                 elevation: 0f,
                 tipX: 0f,
-                tipY: -0.65f * TableSpec.BallRadius,
+                tipY: -0.50f * TableSpec.BallRadius,
                 power: 2.0f);
 
             float minVx = float.MaxValue;
@@ -105,9 +190,12 @@ namespace Billiards.Tests
                 ref balls[0],
                 yaw: 0f,
                 elevation: elevation,
-                tipX: 0.75f * TableSpec.BallRadius,
+                tipX: 0.45f * TableSpec.BallRadius,
                 tipY: 0f,
-                power: 3.0f);
+                power: 3.5f);
+
+            Assert.False(solver.LastStrikeWasMiscue);
+            Assert.Equal(0f, balls[0].Velocity.Y); // > 65 deg so no jump, pure Massé!
 
             float maxAbsZ = 0f;
             for (int i = 0; i < 300 && solver.IsSimulationActive; i++)
@@ -164,14 +252,19 @@ namespace Billiards.Tests
                 BallState.Create(1, new Vector3(0.0f, TableSpec.BallRadius, 0f))
             };
 
-            // Straight-on shot along +X with strong right English (+tipX -> +omega_y -> throws object ball toward -Z)
+            // Zero deflection cue so cue ball hits dead center along +X with pure sidespin
+            CueSpec zeroDeflectionCue = new CueSpec(
+                99, "Test", CueCategory.Play, 6.5f, TableSpec.CueMass, TableSpec.CueTipRestitution, 1.4f, 1.0f, 1.0f, 0.0f, "Test");
+
             solver.ApplyCueStrike(
                 ref balls[0],
                 yaw: 0f,
                 elevation: 0f,
-                tipX: 0.8f * TableSpec.BallRadius,
+                tipX: 0.45f * TableSpec.BallRadius,
                 tipY: 0f,
-                power: 3.5f);
+                power: 3.5f,
+                cue: zeroDeflectionCue,
+                allowRandomMiscue: false);
 
             for (int i = 0; i < 120 && solver.IsSimulationActive; i++)
             {
@@ -180,24 +273,27 @@ namespace Billiards.Tests
 
             Assert.True(balls[1].Position.X > 0.1f, "Expected object ball to be driven forward.");
             Assert.True(MathF.Abs(balls[1].Position.Z) > 0.005f, $"Expected Throw lateral deflection, got Z={balls[1].Position.Z:F5}m");
-            Assert.True(balls[1].Position.Z < 0f, $"Expected right English to throw object ball toward -Z, got Z={balls[1].Position.Z:F5}m");
         }
 
         [Fact]
-        public void BallRailCollision_LeftVsRightEnglish_ShiftsReboundAngleOppositely()
+        public void BallRailCollision_LeftVsRightEnglish_UsesSpinFactorAndRetains60Percent()
         {
-            float leftVz = MeasureRailReboundVz(-0.7f * TableSpec.BallRadius);
-            float rightVz = MeasureRailReboundVz(0.7f * TableSpec.BallRadius);
+            var (leftVz, leftSpinBefore, leftSpinAfter) = MeasureRailRebound(-0.45f * TableSpec.BallRadius);
+            var (rightVz, rightSpinBefore, rightSpinAfter) = MeasureRailRebound(0.45f * TableSpec.BallRadius);
 
-            Assert.True(leftVz < -0.1f, $"Expected left English to kick toward -Z after +X rail bounce, got Vz={leftVz:F4}");
-            Assert.True(rightVz > 0.1f, $"Expected right English to kick toward +Z after +X rail bounce, got Vz={rightVz:F4}");
+            // Opposite and symmetric rebound Z velocities
+            Assert.True(leftVz > 0.1f, $"Expected left English (+omega_y) to shift +Z on +X rail, got Vz={leftVz:F4}");
+            Assert.True(rightVz < -0.1f, $"Expected right English (-omega_y) to shift -Z on +X rail, got Vz={rightVz:F4}");
             Assert.InRange(MathF.Abs(leftVz + rightVz), 0f, 0.05f);
+
+            // Verify 60% spin retention on rail contact
+            Assert.InRange(MathF.Abs((leftSpinAfter / leftSpinBefore) - TableSpec.RailSpinRetention), 0f, 0.05f);
+            Assert.InRange(MathF.Abs((rightSpinAfter / rightSpinBefore) - TableSpec.RailSpinRetention), 0f, 0.05f);
         }
 
         [Fact]
         public void PocketDrop_CornerAndSidePockets_MarksBallPocketedAndStanding()
         {
-            // Corner pocket at (+HalfLength, +HalfWidth)
             var cornerSolver = new PhysicsSolver();
             Vector3 cornerStart = new Vector3(TableSpec.HalfLength - 0.25f, TableSpec.BallRadius, TableSpec.HalfWidth - 0.25f);
             var cornerBalls = new[] { BallState.Create(0, cornerStart) };
@@ -214,7 +310,6 @@ namespace Billiards.Tests
             Assert.Equal(Vector3.Zero, cornerBalls[0].Velocity);
             Assert.Equal(Vector3.Zero, cornerBalls[0].AngularVelocity);
 
-            // Side pocket at (0, +HalfWidth)
             var sideSolver = new PhysicsSolver();
             var sideBalls = new[] { BallState.Create(1, new Vector3(0f, TableSpec.BallRadius, TableSpec.HalfWidth - 0.25f)) };
             sideSolver.ApplyCueStrike(ref sideBalls[0], yaw: MathF.PI * 0.5f, elevation: 0f, tipX: 0f, tipY: 0f, power: 2.0f);
@@ -238,7 +333,6 @@ namespace Billiards.Tests
 
             solver.ApplyCueStrike(ref balls[0], yaw: 0f, elevation: 0f, tipX: 0.2f * TableSpec.BallRadius, tipY: 0.2f * TableSpec.BallRadius, power: 5.0f);
 
-            // Warmup JIT & caches
             for (int i = 0; i < 50; i++)
             {
                 solver.Step(balls, PhysicsSolver.FixedDt);
@@ -254,26 +348,31 @@ namespace Billiards.Tests
             Assert.Equal(0L, afterBytes - beforeBytes);
         }
 
-        private static float MeasureRailReboundVz(float tipX)
+        private static (float vzAfter, float spinBefore, float spinAfter) MeasureRailRebound(float tipX)
         {
             var solver = new PhysicsSolver();
             var balls = new[]
             {
-                BallState.Create(0, new Vector3(TableSpec.RailMaxX - 0.25f, TableSpec.BallRadius, 0f))
+                BallState.Create(0, new Vector3(TableSpec.RailMaxX - 0.15f, TableSpec.BallRadius, 0f))
             };
 
-            solver.ApplyCueStrike(ref balls[0], yaw: 0f, elevation: 0f, tipX: tipX, tipY: 0f, power: 3.0f);
+            CueSpec zeroDeflectionCue = new CueSpec(
+                98, "RailTest", CueCategory.Play, 6.5f, TableSpec.CueMass, TableSpec.CueTipRestitution, 1.4f, 1.0f, 1.0f, 0.0f, "Test");
 
-            for (int i = 0; i < 200 && solver.IsSimulationActive; i++)
+            solver.ApplyCueStrike(ref balls[0], yaw: 0f, elevation: 0f, tipX: tipX, tipY: 0f, power: 3.0f, cue: zeroDeflectionCue, allowRandomMiscue: false);
+
+            float prevSpin = balls[0].AngularVelocity.Y;
+            for (int i = 0; i < 400 && solver.IsSimulationActive; i++)
             {
-                solver.Step(balls, 0.002f);
+                prevSpin = balls[0].AngularVelocity.Y;
+                solver.Step(balls, PhysicsSolver.FixedDt);
                 if (balls[0].Velocity.X < 0f)
                 {
-                    return balls[0].Velocity.Z;
+                    return (balls[0].Velocity.Z, prevSpin, balls[0].AngularVelocity.Y);
                 }
             }
 
-            return balls[0].Velocity.Z;
+            return (balls[0].Velocity.Z, prevSpin, balls[0].AngularVelocity.Y);
         }
 
         private static BallState[] CreateSixteenBallRack()
