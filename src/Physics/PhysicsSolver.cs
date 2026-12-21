@@ -26,7 +26,10 @@ namespace Billiards.Physics
 
         private const float MaxFrameDt = 0.1f;
         private const float MaxElevationRadians = 85f * (MathF.PI / 180f);
-        private const float MaxTipOffset = 0.85f * TableSpec.BallRadius;
+        private const float MaxTipOffset = 0.95f * TableSpec.BallRadius;
+        private const float MinCueMass = 0.05f;
+        private const float MinTipRestitution = 0.1f;
+        private const float MaxTipRestitution = 0.99f;
         private const float JumpVelocityThreshold = 0.05f;
         private const float BounceStopThreshold = 0.05f;
         private const float AirborneHeightEpsilon = 1e-4f;
@@ -34,7 +37,6 @@ namespace Billiards.Physics
 
         private const float InvBallMass = 1f / TableSpec.BallMass;
         private const float InvBallInertia = 1f / TableSpec.BallInertia;
-        private const float InvCueMass = 1f / TableSpec.CueMass;
         private const float SpinDecelRate = 2.5f * TableSpec.SpinFriction * TableSpec.Gravity / TableSpec.BallRadius;
 
         private float _accumulator;
@@ -53,7 +55,8 @@ namespace Billiards.Physics
         }
 
         /// <summary>
-        /// Applies a rigid-body cue strike impulse to the cue ball.
+        /// Applies a rigid-body cue strike impulse to the cue ball using default <see cref="TableSpec.CueMass"/>
+        /// and <see cref="TableSpec.CueTipRestitution"/>.
         /// Handles center hit, Follow (topspin), Draw (backspin), English (sidespin),
         /// Masse (elevated off-center spin curve), and Jump Shots (slate rebound into Airborne).
         /// </summary>
@@ -65,6 +68,31 @@ namespace Billiards.Physics
         /// <param name="power">Cue stick velocity (stroke speed) in m/s, clamped &gt;= 0.</param>
         public void ApplyCueStrike(ref BallState cueBall, float yaw, float elevation, float tipX, float tipY, float power)
         {
+            ApplyCueStrike(ref cueBall, yaw, elevation, tipX, tipY, power, TableSpec.CueMass, TableSpec.CueTipRestitution);
+        }
+
+        /// <summary>
+        /// Applies a rigid-body cue strike impulse to the cue ball with explicit cue mass and tip restitution.
+        /// Zero heap allocations.
+        /// </summary>
+        /// <param name="cueBall">Cue ball state to modify in-place.</param>
+        /// <param name="yaw">Aim direction in radians in the XZ plane: forward = (cos(yaw), 0, sin(yaw)).</param>
+        /// <param name="elevation">Cue elevation angle in radians above horizontal, clamped to [0, 85 deg].</param>
+        /// <param name="tipX">Horizontal tip offset in meters (+right English, -left English).</param>
+        /// <param name="tipY">Vertical tip offset in meters (+topspin/Follow, -backspin/Draw).</param>
+        /// <param name="power">Cue stick velocity (stroke speed) in m/s, clamped &gt;= 0.</param>
+        /// <param name="cueMass">Cue stick mass in kg, clamped &gt;= 0.05 kg.</param>
+        /// <param name="tipRestitution">Cue tip coefficient of restitution, clamped to [0.1, 0.99].</param>
+        public void ApplyCueStrike(
+            ref BallState cueBall,
+            float yaw,
+            float elevation,
+            float tipX,
+            float tipY,
+            float power,
+            float cueMass,
+            float tipRestitution)
+        {
             if (cueBall.IsPocketed || float.IsNaN(power) || float.IsInfinity(power) || power <= 0f)
             {
                 return;
@@ -75,11 +103,33 @@ namespace Billiards.Physics
             if (float.IsNaN(tipX) || float.IsInfinity(tipX)) tipX = 0f;
             if (float.IsNaN(tipY) || float.IsInfinity(tipY)) tipY = 0f;
 
+            if (float.IsNaN(cueMass) || float.IsInfinity(cueMass))
+            {
+                cueMass = TableSpec.CueMass;
+            }
+            else if (cueMass < MinCueMass)
+            {
+                cueMass = MinCueMass;
+            }
+
+            if (float.IsNaN(tipRestitution) || float.IsInfinity(tipRestitution))
+            {
+                tipRestitution = TableSpec.CueTipRestitution;
+            }
+            else if (tipRestitution < MinTipRestitution)
+            {
+                tipRestitution = MinTipRestitution;
+            }
+            else if (tipRestitution > MaxTipRestitution)
+            {
+                tipRestitution = MaxTipRestitution;
+            }
+
             // Clamp elevation to [0, 85 deg]
             if (elevation < 0f) elevation = 0f;
             else if (elevation > MaxElevationRadians) elevation = MaxElevationRadians;
 
-            // Clamp tip offset radially to < 0.85 * R to stay safely within the ball contact sphere
+            // Clamp tip offset radially to < 0.95 * R to stay safely within the ball contact sphere
             float tipDistSq = tipX * tipX + tipY * tipY;
             float maxOffsetSq = MaxTipOffset * MaxTipOffset;
             if (tipDistSq > maxOffsetSq)
@@ -106,8 +156,9 @@ namespace Billiards.Physics
 
             // Rigid-body cue-ball impulse magnitude along cueDir:
             // J = (1 + e_tip) * v_cue / (1/M + 1/m + (a^2 + b^2) / I)
-            float denom = InvCueMass + InvBallMass + (tipDistSq * InvBallInertia);
-            float impulseMag = ((1f + TableSpec.CueTipRestitution) * power) / denom;
+            float invCueMass = 1f / cueMass;
+            float denom = invCueMass + InvBallMass + (tipDistSq * InvBallInertia);
+            float impulseMag = ((1f + tipRestitution) * power) / denom;
 
             // Linear velocity: v = (J / m) * D
             Vector3 linearVel = cueDir * (impulseMag * InvBallMass);

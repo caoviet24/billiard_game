@@ -19,18 +19,46 @@ namespace Billiards.Game
         private const float PlacementRingY = 0.004f;
         private const float PlacementSpiralStep = 0.015f;
         private const int PlacementSpiralAngles = 16;
+        private const float DropDuration = 0.30f;
+        private const float DropEndY = -0.075f;
+        private const float DropEndScale = 0.72f;
         private const float MaxVisualDt = 0.1f;
         private const float AngularEpsilonSq = 1e-10f;
         private const float Sqrt3Half = 0.8660254037844386f;
+
+        private static readonly Color[] BallFallbackColors = new Color[BallCount]
+        {
+            new Color(0.97f, 0.96f, 0.93f, 1f), // 0: Cue ball (ivory)
+            new Color(0.95f, 0.76f, 0.10f, 1f), // 1: Yellow
+            new Color(0.09f, 0.35f, 0.72f, 1f), // 2: Blue
+            new Color(0.84f, 0.16f, 0.16f, 1f), // 3: Red
+            new Color(0.36f, 0.18f, 0.57f, 1f), // 4: Purple
+            new Color(0.94f, 0.42f, 0.10f, 1f), // 5: Orange
+            new Color(0.07f, 0.44f, 0.23f, 1f), // 6: Green
+            new Color(0.49f, 0.12f, 0.15f, 1f), // 7: Maroon
+            new Color(0.09f, 0.09f, 0.11f, 1f), // 8: Black
+            new Color(0.95f, 0.76f, 0.10f, 1f), // 9: Yellow stripe
+            new Color(0.09f, 0.35f, 0.72f, 1f), // 10: Blue stripe
+            new Color(0.84f, 0.16f, 0.16f, 1f), // 11: Red stripe
+            new Color(0.36f, 0.18f, 0.57f, 1f), // 12: Purple stripe
+            new Color(0.94f, 0.42f, 0.10f, 1f), // 13: Orange stripe
+            new Color(0.07f, 0.44f, 0.23f, 1f), // 14: Green stripe
+            new Color(0.49f, 0.12f, 0.15f, 1f)  // 15: Maroon stripe
+        };
 
         private readonly BallState[] _balls = new BallState[BallCount];
         private readonly MeshInstance3D[] _ballMeshes = new MeshInstance3D[BallCount];
         private readonly Quaternion[] _ballRotations = new Quaternion[BallCount];
         private readonly bool[] _wasPocketed = new bool[BallCount];
+        private readonly bool[] _isDropping = new bool[BallCount];
+        private readonly float[] _dropProgress = new float[BallCount];
+        private readonly GodotVec3[] _dropStartPos = new GodotVec3[BallCount];
+        private readonly GodotVec3[] _dropPocketPos = new GodotVec3[BallCount];
         private readonly PhysicsSolver _solver = new PhysicsSolver();
 
         private MeshInstance3D? _placementRing;
         private bool _wasSimulationActive;
+        private bool _anyBallDropping;
         private bool _isMousePlacing;
         private int _placementTouchIndex = -1;
 
@@ -52,6 +80,9 @@ namespace Billiards.Game
 
         [Signal]
         public delegate void CueBallPlacementChangedEventHandler(bool isPlacing);
+
+        [Signal]
+        public delegate void RackResetEventHandler();
 
         public bool IsSimulationActive => _solver.IsSimulationActive;
 
@@ -131,7 +162,8 @@ namespace Billiards.Game
 
         public override void _PhysicsProcess(double delta)
         {
-            if (!_solver.IsSimulationActive)
+            bool solverActive = _solver.IsSimulationActive;
+            if (!solverActive && !_anyBallDropping)
             {
                 return;
             }
@@ -142,24 +174,32 @@ namespace Billiards.Game
                 dt = MaxVisualDt;
             }
 
-            _solver.Step(_balls, dt);
-
-            SyncBallVisuals(dt);
-
-            bool isActiveNow = _solver.IsSimulationActive;
-            if (_wasSimulationActive && !isActiveNow)
+            if (solverActive)
             {
-                _wasSimulationActive = false;
-                EmitSignal(SignalName.AllBallsStopped);
+                _solver.Step(_balls, dt);
 
-                if (_balls[0].IsPocketed)
+                SyncBallVisuals(dt);
+
+                bool isActiveNow = _solver.IsSimulationActive;
+                if (_wasSimulationActive && !isActiveNow)
                 {
-                    BeginCueBallPlacement();
+                    _wasSimulationActive = false;
+                    EmitSignal(SignalName.AllBallsStopped);
+
+                    if (_balls[0].IsPocketed)
+                    {
+                        BeginCueBallPlacement();
+                    }
+                }
+                else
+                {
+                    _wasSimulationActive = isActiveNow;
                 }
             }
-            else
+
+            if (_anyBallDropping)
             {
-                _wasSimulationActive = isActiveNow;
+                StepPocketDropAnimations(dt);
             }
         }
 
@@ -183,12 +223,21 @@ namespace Billiards.Game
         /// </summary>
         public bool StrikeCueBall(float yaw, float elevation, float tipX, float tipY, float power)
         {
+            return StrikeCueBall(yaw, elevation, tipX, tipY, power, TableSpec.CueMass, TableSpec.CueTipRestitution);
+        }
+
+        /// <summary>
+        /// Applies a cue strike with explicit cue mass and tip restitution to the cue ball
+        /// when the table is idle and the cue ball is not pocketed.
+        /// </summary>
+        public bool StrikeCueBall(float yaw, float elevation, float tipX, float tipY, float power, float cueMass, float tipRestitution)
+        {
             if (!CanShoot || float.IsNaN(power) || float.IsInfinity(power) || power <= 0f)
             {
                 return false;
             }
 
-            _solver.ApplyCueStrike(ref _balls[0], yaw, elevation, tipX, tipY, power);
+            _solver.ApplyCueStrike(ref _balls[0], yaw, elevation, tipX, tipY, power, cueMass, tipRestitution);
             _wasSimulationActive = _solver.IsSimulationActive;
             EmitSignal(SignalName.ShotStarted);
             return true;
@@ -374,17 +423,21 @@ namespace Billiards.Game
             }
 
             _wasSimulationActive = false;
+            _anyBallDropping = false;
 
             for (int i = 0; i < BallCount; i++)
             {
                 _ballRotations[i] = Quaternion.Identity;
                 _wasPocketed[i] = false;
+                _isDropping[i] = false;
+                _dropProgress[i] = 0f;
 
                 MeshInstance3D? mesh = _ballMeshes[i];
                 if (mesh != null)
                 {
                     mesh.Position = ToGodotVec3(_balls[i].Position);
                     mesh.Quaternion = Quaternion.Identity;
+                    mesh.Scale = GodotVec3.One;
                     mesh.Visible = true;
                 }
             }
@@ -393,6 +446,8 @@ namespace Billiards.Game
             {
                 EmitSignal(SignalName.CueBallPlacementChanged, false);
             }
+
+            EmitSignal(SignalName.RackReset);
         }
 
         private void BindOrCreateBallMeshes()
@@ -423,7 +478,9 @@ namespace Billiards.Game
                 SphereMesh sharedSphere = new SphereMesh
                 {
                     Radius = TableSpec.BallRadius,
-                    Height = TableSpec.BallDiameter
+                    Height = TableSpec.BallDiameter,
+                    RadialSegments = 32,
+                    Rings = 16
                 };
 
                 for (int i = boundCount; i < BallCount; i++)
@@ -437,6 +494,50 @@ namespace Billiards.Game
                     container.AddChild(meshInstance);
                     _ballMeshes[i] = meshInstance;
                 }
+            }
+
+            ApplyBallMaterials();
+        }
+
+        private void ApplyBallMaterials()
+        {
+            for (int i = 0; i < BallCount; i++)
+            {
+                MeshInstance3D? mesh = _ballMeshes[i];
+                if (mesh == null)
+                {
+                    continue;
+                }
+
+                StandardMaterial3D material = new StandardMaterial3D
+                {
+                    Roughness = 0.12f,
+                    Metallic = 0.04f,
+                    ClearcoatEnabled = true,
+                    Clearcoat = 0.85f,
+                    ClearcoatRoughness = 0.08f
+                };
+
+                string texturePath = $"res://assets/textures/balls/ball_{i}.png";
+                if (ResourceLoader.Exists(texturePath))
+                {
+                    Texture2D? texture = GD.Load<Texture2D>(texturePath);
+                    if (texture != null)
+                    {
+                        material.AlbedoTexture = texture;
+                        material.AlbedoColor = Colors.White;
+                    }
+                    else
+                    {
+                        material.AlbedoColor = BallFallbackColors[i];
+                    }
+                }
+                else
+                {
+                    material.AlbedoColor = BallFallbackColors[i];
+                }
+
+                mesh.MaterialOverride = material;
             }
         }
 
@@ -452,10 +553,14 @@ namespace Billiards.Game
                     if (!_wasPocketed[i])
                     {
                         _wasPocketed[i] = true;
-                        if (mesh != null)
-                        {
-                            mesh.Visible = false;
-                        }
+                        GodotVec3 pocketPos = FindNearestPocketPosition(ball.Position);
+                        _isDropping[i] = true;
+                        _dropProgress[i] = 0f;
+                        _dropStartPos[i] = mesh != null
+                            ? mesh.Position
+                            : new GodotVec3(pocketPos.X, TableSpec.BallRadius, pocketPos.Z);
+                        _dropPocketPos[i] = pocketPos;
+                        _anyBallDropping = true;
 
                         EmitSignal(SignalName.BallPocketed, ball.Id);
                     }
@@ -520,13 +625,27 @@ namespace Billiards.Game
 
             _balls[0] = BallState.Create(0, new SysVec3(spot.X, TableSpec.BallRadius, spot.Z));
             _wasPocketed[0] = false;
+            _isDropping[0] = false;
+            _dropProgress[0] = 0f;
             _ballRotations[0] = Quaternion.Identity;
+
+            bool anyStillDropping = false;
+            for (int i = 1; i < BallCount; i++)
+            {
+                if (_isDropping[i])
+                {
+                    anyStillDropping = true;
+                    break;
+                }
+            }
+            _anyBallDropping = anyStillDropping;
 
             MeshInstance3D? cueMesh = _ballMeshes[0];
             if (cueMesh != null)
             {
                 cueMesh.Position = spot;
                 cueMesh.Quaternion = Quaternion.Identity;
+                cueMesh.Scale = GodotVec3.One;
                 cueMesh.Visible = true;
             }
 
@@ -590,6 +709,79 @@ namespace Billiards.Game
             {
                 TryMoveCueBall(hit.Value);
             }
+        }
+
+        private void StepPocketDropAnimations(float dt)
+        {
+            bool stillDropping = false;
+            float invDuration = 1f / DropDuration;
+
+            for (int i = 0; i < BallCount; i++)
+            {
+                if (!_isDropping[i])
+                {
+                    continue;
+                }
+
+                float t = _dropProgress[i] + (dt * invDuration);
+                _dropProgress[i] = t;
+                MeshInstance3D? mesh = _ballMeshes[i];
+
+                if (t >= 1f)
+                {
+                    _isDropping[i] = false;
+                    _dropProgress[i] = 0f;
+
+                    if (mesh != null)
+                    {
+                        mesh.Visible = false;
+                        mesh.Scale = GodotVec3.One;
+                    }
+                }
+                else
+                {
+                    stillDropping = true;
+                    if (mesh != null)
+                    {
+                        float oneMinusT = 1f - t;
+                        float xzT = 1f - (oneMinusT * oneMinusT);
+                        float yT = t * t;
+
+                        float x = Mathf.Lerp(_dropStartPos[i].X, _dropPocketPos[i].X, xzT);
+                        float y = Mathf.Lerp(_dropStartPos[i].Y, DropEndY, yT);
+                        float z = Mathf.Lerp(_dropStartPos[i].Z, _dropPocketPos[i].Z, xzT);
+                        float s = Mathf.Lerp(1f, DropEndScale, t);
+
+                        mesh.Position = new GodotVec3(x, y, z);
+                        mesh.Scale = new GodotVec3(s, s, s);
+                    }
+                }
+            }
+
+            _anyBallDropping = stillDropping;
+        }
+
+        private static GodotVec3 FindNearestPocketPosition(SysVec3 ballPos)
+        {
+            TableSpec.Pocket[] pockets = TableSpec.Pockets;
+            int bestIdx = 0;
+            float bestDistSq = float.MaxValue;
+
+            for (int p = 0; p < TableSpec.PocketCount; p++)
+            {
+                SysVec3 pPos = pockets[p].Position;
+                float dx = ballPos.X - pPos.X;
+                float dz = ballPos.Z - pPos.Z;
+                float distSq = (dx * dx) + (dz * dz);
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestIdx = p;
+                }
+            }
+
+            SysVec3 best = pockets[bestIdx].Position;
+            return new GodotVec3(best.X, 0f, best.Z);
         }
 
         private static GodotVec3 ToGodotVec3(SysVec3 v)

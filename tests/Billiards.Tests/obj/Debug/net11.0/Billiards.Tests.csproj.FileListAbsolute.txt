@@ -95,3 +95,4 @@ C:\Users\VCS47\Documents\billiards\tests\Billiards.Tests\obj\Debug\net11.0\refin
 C:\Users\VCS47\Documents\billiards\tests\Billiards.Tests\obj\Debug\net11.0\Billiards.Tests.pdb
 C:\Users\VCS47\Documents\billiards\tests\Billiards.Tests\obj\Debug\net11.0\Billiards.Tests.genruntimeconfig.cache
 C:\Users\VCS47\Documents\billiards\tests\Billiards.Tests\obj\Debug\net11.0\ref\Billiards.Tests.dll
+C:\Users\VCS47\Documents\billiards\tests\Billiards.Tests\obj\Debug\net11.0\Billiards.Tests.sourcelink.json

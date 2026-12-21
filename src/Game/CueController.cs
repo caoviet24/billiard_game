@@ -14,6 +14,13 @@ namespace Billiards.Game
     /// </summary>
     public partial class CueController : Node3D
     {
+        public enum RotationSpeedPreset
+        {
+            Slow = 0,
+            Medium = 1,
+            Fast = 2
+        }
+
         private const float HardMaxElevationDegrees = 85f;
 
         [Export]
@@ -91,6 +98,16 @@ namespace Billiards.Game
         /// </summary>
         public bool IsCharging { get; private set; }
 
+        /// <summary>
+        /// Active yaw rotation speed preset.
+        /// </summary>
+        public RotationSpeedPreset RotationSpeed { get; private set; } = RotationSpeedPreset.Medium;
+
+        /// <summary>
+        /// Currently equipped billiard cue specification.
+        /// </summary>
+        public CueSpec CurrentCue { get; private set; } = CueCatalog.Default;
+
         [Signal]
         public delegate void AimChangedEventHandler(float yaw, float elevation, Vector2 tipOffset);
 
@@ -99,6 +116,12 @@ namespace Billiards.Game
 
         [Signal]
         public delegate void ShotFiredEventHandler(float yaw, float elevation, Vector2 tipOffset, float power);
+
+        [Signal]
+        public delegate void RotationSpeedChangedEventHandler(int presetIndex);
+
+        [Signal]
+        public delegate void CueSpecChangedEventHandler(int cueId);
 
         private bool _isLeftDragging;
         private bool _isRightDragging;
@@ -268,7 +291,14 @@ namespace Billiards.Game
                 return false;
             }
 
-            bool struck = TableManager.StrikeCueBall(yaw, elevation, tipOffset.X, tipOffset.Y, power);
+            bool struck = TableManager.StrikeCueBall(
+                yaw,
+                elevation,
+                tipOffset.X,
+                tipOffset.Y,
+                power,
+                CurrentCue.CueMass,
+                CurrentCue.TipRestitution);
             if (struck)
             {
                 EmitSignal(SignalName.ShotFired, yaw, elevation, tipOffset, power);
@@ -280,6 +310,58 @@ namespace Billiards.Game
         public void CancelCharge()
         {
             ResetChargeState();
+        }
+
+        public void SetRotationSpeedPreset(RotationSpeedPreset preset)
+        {
+            RotationSpeed = preset;
+
+            switch (preset)
+            {
+                case RotationSpeedPreset.Slow:
+                    YawSensitivity = 0.003f;
+                    KeyboardYawSpeed = 0.7f;
+                    break;
+
+                case RotationSpeedPreset.Fast:
+                    YawSensitivity = 0.015f;
+                    KeyboardYawSpeed = 3.2f;
+                    break;
+
+                default:
+                    YawSensitivity = 0.008f;
+                    KeyboardYawSpeed = 1.8f;
+                    break;
+            }
+
+            EmitSignal(SignalName.RotationSpeedChanged, (int)preset);
+        }
+
+        public void ApplyCueSpec(CueSpec spec)
+        {
+            CurrentCue = spec;
+            MaxStrokePower = spec.MaxPower;
+            MaxTipOffsetFraction = spec.MaxTipOffsetFraction;
+
+            // Re-clamp existing tip offset to the new cue's safe tip radius without skipping AimChanged.
+            float maxRadius = GetMaxTipOffsetMeters();
+            float distSq = TipOffset.LengthSquared();
+            if (maxRadius <= 0f)
+            {
+                TipOffset = Vector2.Zero;
+            }
+            else if (distSq > maxRadius * maxRadius)
+            {
+                TipOffset = TipOffset * (maxRadius / Mathf.Sqrt(distSq));
+            }
+
+            EmitSignal(SignalName.CueSpecChanged, spec.Id);
+            EmitSignal(SignalName.AimChanged, Yaw, Elevation, TipOffset);
+        }
+
+        public void SelectCueById(int cueId)
+        {
+            ApplyCueSpec(CueCatalog.GetById(cueId));
         }
 
         public override void _UnhandledInput(InputEvent @event)

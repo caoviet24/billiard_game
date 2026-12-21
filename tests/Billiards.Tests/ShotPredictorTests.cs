@@ -152,5 +152,41 @@ namespace Billiards.Tests
             Assert.True(points.Length > 10);
             Assert.True(maxY > TableSpec.BallRadius * 2f, $"Expected predicted Jump Shot maxY > 2R ({TableSpec.BallRadius * 2f:F4}m), got {maxY:F4}m");
         }
+
+        [Fact]
+        public void Predict_RecordsFirstHitObjectBallTrajectory()
+        {
+            var predictor = new ShotPredictor(maxSimulationTime: 0.6f);
+            var balls = new[]
+            {
+                BallState.Create(0, new Vector3(-0.4f, TableSpec.BallRadius, 0f)),
+                BallState.Create(1, new Vector3(0.0f, TableSpec.BallRadius, 0f))
+            };
+
+            ReadOnlySpan<Vector3> cuePoints = predictor.Predict(
+                balls,
+                yaw: 0f,
+                elevation: 0f,
+                tipX: 0f,
+                tipY: 0f,
+                power: 1.5f);
+
+            Assert.True(cuePoints.Length > 2);
+            Assert.Equal(1, predictor.FirstHitBallIndex);
+            Assert.True(predictor.ObjectBallPoints.Length > 2, $"Expected > 2 object ball points, got {predictor.ObjectBallPoints.Length}");
+            Assert.Equal(predictor.ObjectBallPoints.Length, predictor.ObjectBallPointCount);
+
+            Vector3 firstObj = predictor.ObjectBallPoints[0];
+            Vector3 lastObj = predictor.ObjectBallPoints[predictor.ObjectBallPoints.Length - 1];
+            Assert.True(lastObj.X > firstObj.X + 0.2f, $"Expected object ball to travel forward along +X, first={firstObj.X:F3}, last={lastObj.X:F3}");
+            Assert.True(MathF.Abs(lastObj.Z) < 0.02f, $"Expected straight shot object ball Z near 0, got {lastObj.Z:F4}");
+
+            // Cache hit preserves FirstHitBallIndex and ObjectBallPoints
+            Vector3[] savedObjPoints = predictor.ObjectBallPoints.ToArray();
+            predictor.Predict(balls, yaw: 0f, elevation: 0f, tipX: 0f, tipY: 0f, power: 1.5f);
+            Assert.True(predictor.LastCallWasCacheHit);
+            Assert.Equal(1, predictor.FirstHitBallIndex);
+            Assert.Equal(savedObjPoints, predictor.ObjectBallPoints.ToArray());
+        }
     }
 }

@@ -54,13 +54,25 @@ namespace Billiards.UI
         public float HandleHeight { get; set; } = 12f;
 
         [Export]
-        public float HeaderHeight { get; set; } = 22f;
+        public float HeaderHeight { get; set; } = 24f;
 
         [Export]
-        public float FooterHeight { get; set; } = 24f;
+        public float FooterHeight { get; set; } = 26f;
 
         [Export]
-        public string LabelText { get; set; } = "GÓC";
+        public string LabelText { get; set; } = "GÓC CƠ";
+
+        [Export]
+        public Color CardColor { get; set; } = new Color(0.08f, 0.10f, 0.14f, 0.82f);
+
+        [Export]
+        public Color NormalZoneColor { get; set; } = new Color(0.16f, 0.78f, 0.84f, 1.0f);
+
+        [Export]
+        public Color JumpZoneColor { get; set; } = new Color(0.96f, 0.68f, 0.16f, 1.0f);
+
+        [Export]
+        public Color MasseZoneColor { get; set; } = new Color(0.94f, 0.24f, 0.48f, 1.0f);
 
         /// <summary>
         /// Current cue elevation angle in degrees, clamped to [MinDegrees, MaxDegrees].
@@ -70,6 +82,7 @@ namespace Billiards.UI
         [Signal]
         public delegate void ElevationChangedEventHandler(float degrees);
 
+        private readonly StyleBoxFlat _cardStyle = new StyleBoxFlat();
         private readonly StyleBoxFlat _trackStyle = new StyleBoxFlat();
         private readonly StyleBoxFlat _fillStyle = new StyleBoxFlat();
         private readonly StyleBoxFlat _handleStyle = new StyleBoxFlat();
@@ -160,14 +173,14 @@ namespace Billiards.UI
                 return;
             }
 
-            int radius = Mathf.Max(0, CornerRadius);
+            int cardRadius = Mathf.Max(4, CornerRadius + 4);
 
-            // 1. Panel background & border
-            _trackStyle.BgColor = TrackColor;
-            _trackStyle.BorderColor = BorderColor;
-            _trackStyle.SetCornerRadiusAll(radius);
-            _trackStyle.SetBorderWidthAll(2);
-            DrawStyleBox(_trackStyle, new Rect2(Vector2.Zero, size));
+            // 1. Dark semi-transparent rounded card backdrop
+            _cardStyle.BgColor = CardColor;
+            _cardStyle.BorderColor = new Color(0.82f, 0.86f, 0.92f, 0.28f);
+            _cardStyle.SetCornerRadiusAll(cardRadius);
+            _cardStyle.SetBorderWidthAll(1);
+            DrawStyleBox(_cardStyle, new Rect2(Vector2.Zero, size));
 
             if (!TryGetTrackRect(out Rect2 trackRect))
             {
@@ -177,20 +190,28 @@ namespace Billiards.UI
             GetBounds(out float minDeg, out float maxDeg);
             float range = Mathf.Max(0.0001f, maxDeg - minDeg);
             float normalized = Mathf.Clamp((ElevationDegrees - minDeg) / range, 0f, 1f);
+            Color zoneColor = EvaluateElevationColor(ElevationDegrees);
 
-            // 2. Inner track recess
-            float innerTop = trackRect.Position.Y;
-            float innerHeight = trackRect.Size.Y;
-            float innerLeft = trackRect.Position.X;
-            float innerWidth = trackRect.Size.X;
+            // 2. Inner recessed rounded track
+            int trackRadius = Mathf.Max(2, CornerRadius);
+            _trackStyle.BgColor = TrackColor;
+            _trackStyle.BorderColor = new Color(BorderColor.R, BorderColor.G, BorderColor.B, 0.45f);
+            _trackStyle.SetCornerRadiusAll(trackRadius);
+            _trackStyle.SetBorderWidthAll(1);
+            DrawStyleBox(_trackStyle, trackRect);
 
-            // 3. Colored fill growing UP from the bottom (0° at bottom -> 85° at top)
+            float innerLeft = trackRect.Position.X + 2f;
+            float innerTop = trackRect.Position.Y + 2f;
+            float innerWidth = Mathf.Max(1f, trackRect.Size.X - 4f);
+            float innerHeight = Mathf.Max(1f, trackRect.Size.Y - 4f);
+
+            // 3. Technique-zone colored fill growing UP from the bottom (0° at bottom -> 85° at top)
             if (normalized > 0.001f)
             {
                 float fillHeight = innerHeight * normalized;
                 float fillTop = innerTop + (innerHeight - fillHeight);
-                int fillRadius = Mathf.Max(0, radius - 2);
-                _fillStyle.BgColor = FillColor;
+                int fillRadius = Mathf.Max(0, trackRadius - 2);
+                _fillStyle.BgColor = zoneColor;
                 _fillStyle.SetCornerRadiusAll(fillRadius);
                 DrawStyleBox(_fillStyle, new Rect2(innerLeft, fillTop, innerWidth, fillHeight));
             }
@@ -211,31 +232,31 @@ namespace Billiards.UI
                     new Vector2(innerLeft + inset, tickY),
                     new Vector2(innerLeft + innerWidth - inset, tickY),
                     TickColor,
-                    1.5f,
+                    1.4f,
                     true);
             }
 
-            // 5. Draggable handle
-            float handleH = Mathf.Clamp(HandleHeight, 4f, innerHeight * 0.5f);
+            // 5. High-contrast white pill handle with dark outline
+            float handleH = Mathf.Clamp(HandleHeight, 6f, innerHeight * 0.5f);
             float handleCenterY = innerTop + (innerHeight * (1f - normalized));
             float handleTopY = Mathf.Clamp(handleCenterY - (handleH * 0.5f), innerTop, innerTop + innerHeight - handleH);
-            int handleRadius = Mathf.Max(2, (int)(handleH * 0.4f));
+            int handleRadius = Mathf.Max(3, (int)(handleH * 0.5f));
 
             _handleStyle.BgColor = HandleColor;
-            _handleStyle.BorderColor = BorderColor;
-            _handleStyle.SetBorderWidthAll(1);
+            _handleStyle.BorderColor = new Color(0.06f, 0.08f, 0.11f, 0.90f);
+            _handleStyle.SetBorderWidthAll(2);
             _handleStyle.SetCornerRadiusAll(handleRadius);
-            DrawStyleBox(_handleStyle, new Rect2(innerLeft, handleTopY, innerWidth, handleH));
+            DrawStyleBox(_handleStyle, new Rect2(innerLeft - 1f, handleTopY, innerWidth + 2f, handleH));
 
-            // 6. Header label ("GÓC") & footer degree readout ("0°".."85°")
+            // 6. Header label ("GÓC CƠ") & bold footer degree readout ("0°".."85°")
             Font? font = ThemeDB.FallbackFont;
             if (font != null)
             {
                 const int headerFontSize = 11;
                 const int valueFontSize = 13;
 
-                string header = string.IsNullOrEmpty(LabelText) ? "GÓC" : LabelText;
-                float headerBaselineY = Mathf.Max(headerFontSize + 2f, HeaderHeight - 4f);
+                string header = string.IsNullOrEmpty(LabelText) ? "GÓC CƠ" : LabelText;
+                float headerBaselineY = Mathf.Max(headerFontSize + 3f, HeaderHeight - 5f);
                 DrawString(
                     font,
                     new Vector2(0f, headerBaselineY),
@@ -246,7 +267,8 @@ namespace Billiards.UI
                     TextColor);
 
                 string readout = $"{Mathf.RoundToInt(ElevationDegrees)}°";
-                float footerBaselineY = size.Y - 6f;
+                Color readoutColor = ElevationDegrees > 25f ? zoneColor : TextColor;
+                float footerBaselineY = size.Y - 7f;
                 DrawString(
                     font,
                     new Vector2(0f, footerBaselineY),
@@ -254,7 +276,7 @@ namespace Billiards.UI
                     HorizontalAlignment.Center,
                     size.X,
                     valueFontSize,
-                    TextColor);
+                    readoutColor);
             }
         }
 
@@ -366,20 +388,37 @@ namespace Billiards.UI
         private bool TryGetTrackRect(out Rect2 trackRect)
         {
             Vector2 size = Size;
-            float padding = Mathf.Clamp(TrackPadding, 0f, Mathf.Min(size.X, size.Y) * 0.4f);
-            float top = Mathf.Max(padding, HeaderHeight);
-            float bottom = size.Y - Mathf.Max(padding, FooterHeight);
-            float width = size.X - (padding * 2f);
+            float horizPad = Mathf.Clamp(TrackPadding + 4f, 4f, size.X * 0.35f);
+            float top = Mathf.Max(TrackPadding, HeaderHeight);
+            float bottom = size.Y - Mathf.Max(TrackPadding, FooterHeight);
+            float width = size.X - (horizPad * 2f);
             float height = bottom - top;
 
-            if (width <= 1f || height <= 1f)
+            if (width <= 2f || height <= 2f)
             {
                 trackRect = default;
                 return false;
             }
 
-            trackRect = new Rect2(padding, top, width, height);
+            trackRect = new Rect2(horizPad, top, width, height);
             return true;
+        }
+
+        private Color EvaluateElevationColor(float degrees)
+        {
+            if (degrees <= 25f)
+            {
+                return NormalZoneColor;
+            }
+
+            if (degrees <= 55f)
+            {
+                float t = (degrees - 25f) / 30f;
+                return NormalZoneColor.Lerp(JumpZoneColor, t);
+            }
+
+            float masseT = Mathf.Clamp((degrees - 55f) / 30f, 0f, 1f);
+            return JumpZoneColor.Lerp(MasseZoneColor, masseT);
         }
 
         private void GetBounds(out float minDeg, out float maxDeg)
@@ -435,6 +474,7 @@ namespace Billiards.UI
 
         private void ConfigureStyles()
         {
+            _cardStyle.AntiAliasing = true;
             _trackStyle.AntiAliasing = true;
             _fillStyle.AntiAliasing = true;
             _handleStyle.AntiAliasing = true;
